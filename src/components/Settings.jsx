@@ -21,6 +21,11 @@ import {
   WHISPER_MODELS,
 } from "../lib/constants";
 import { listAudioInputDevices } from "../lib/audioDevices";
+import {
+  ensureBubbleWindow,
+  publishBubbleState,
+  resetBubbleWindowPosition,
+} from "../lib/bubbleWindow";
 import { logDebug } from "../lib/debugLog";
 import { rewrite, transcribe, testGroqConnection } from "../lib/groq";
 import { useSettingsStore } from "../stores/settingsStore";
@@ -237,11 +242,15 @@ function Settings() {
   const [startupEnabled, setStartupEnabled] = useState(false);
   const [startupLoading, setStartupLoading] = useState(false);
   const [startupError, setStartupError] = useState("");
+  const [bubbleResetLoading, setBubbleResetLoading] = useState(false);
+  const [bubbleResetMessage, setBubbleResetMessage] = useState("");
 
   const errorTimerRef = useRef(null);
   const recordingStartedAtRef = useRef(null);
   const recordingTickRef = useRef(null);
   const phaseRef = useRef("idle");
+  const bubbleEmitTimerRef = useRef(null);
+  const bubbleStateRef = useRef({ phase: "idle", audioLevel: 0, recordingMs: 0 });
   const settingsRef = useRef({
     apiKey: settings.apiKey,
     whisperModel: settings.whisperModel,
@@ -283,27 +292,48 @@ function Settings() {
       };
 
   useEffect(() => {
+    let disposed = false;
     let unlistenClose;
 
     const bindClose = async () => {
-      unlistenClose = await settingsWindow.onCloseRequested(async (event) => {
+      const cleanup = await settingsWindow.onCloseRequested(async (event) => {
         event.preventDefault();
         await settingsWindow.hide();
       });
+
+      if (disposed) {
+        cleanup();
+        return;
+      }
+
+      unlistenClose = cleanup;
     };
 
-    bindClose();
+    bindClose().catch((error) => {
+      logDebug(`Settings close listener binding failed: ${error?.message || String(error)}`);
+    });
 
     return () => {
+      disposed = true;
       unlistenClose?.();
     };
   }, []);
 
   useEffect(() => {
     logDebug("Settings mounted");
+    ensureBubbleWindow().catch((error) => {
+      logDebug(`Bubble window initialization failed: ${error?.message || String(error)}`);
+    });
 
     return () => {
       logDebug("Settings unmounted");
+      window.clearTimeout(errorTimerRef.current);
+      window.clearTimeout(bubbleEmitTimerRef.current);
+      bubbleEmitTimerRef.current = null;
+      if (recordingTickRef.current) {
+        window.clearInterval(recordingTickRef.current);
+        recordingTickRef.current = null;
+      }
     };
   }, []);
 
@@ -311,6 +341,25 @@ function Settings() {
     phaseRef.current = phase;
     logDebug(`Settings phase=${phase}`);
   }, [phase]);
+
+  useEffect(() => {
+    bubbleStateRef.current = {
+      phase,
+      audioLevel,
+      recordingMs,
+    };
+
+    if (bubbleEmitTimerRef.current) {
+      return;
+    }
+
+    bubbleEmitTimerRef.current = window.setTimeout(() => {
+      bubbleEmitTimerRef.current = null;
+      publishBubbleState(bubbleStateRef.current).catch((error) => {
+        logDebug(`Bubble publish failed: ${error?.message || String(error)}`);
+      });
+    }, phase === "recording" ? 40 : 0);
+  }, [audioLevel, phase, recordingMs]);
 
   useEffect(() => {
     settingsRef.current = {
@@ -516,17 +565,39 @@ function Settings() {
   }, [handleRecordingStop]);
 
   useEffect(() => {
-    let unlistenStart;
-    let unlistenStop;
+    let disposed = false;
+    const cleanupFns = [];
+
+    const addCleanup = (cleanup) => {
+      if (!cleanup) {
+        return;
+      }
+
+      if (disposed) {
+        cleanup();
+        return;
+      }
+
+      cleanupFns.push(cleanup);
+    };
 
     const bindListeners = async () => {
       logDebug("Settings binding recording-start and recording-stop listeners");
-      unlistenStart = await listen("recording-start", async () => {
+      const unlistenStart = await listen("recording-start", async () => {
+        if (disposed) {
+          return;
+        }
+
         logDebug("Settings recording-start event received");
         await handleRecordingStart();
       });
+      addCleanup(unlistenStart);
 
-      unlistenStop = await listen("recording-stop", async () => {
+      const unlistenStop = await listen("recording-stop", async () => {
+        if (disposed) {
+          return;
+        }
+
         logDebug("Settings recording-stop event received");
         if (startPendingRef.current) {
           stopPendingRef.current = true;
@@ -541,17 +612,16 @@ function Settings() {
 
         await requestRecordingStop();
       });
+      addCleanup(unlistenStop);
     };
 
-    bindListeners();
+    bindListeners().catch((error) => {
+      logDebug(`Settings recording listener binding failed: ${error?.message || String(error)}`);
+    });
 
     return () => {
-      unlistenStart?.();
-      unlistenStop?.();
-      window.clearTimeout(errorTimerRef.current);
-      if (recordingTickRef.current) {
-        window.clearInterval(recordingTickRef.current);
-      }
+      disposed = true;
+      cleanupFns.forEach((cleanup) => cleanup());
     };
   }, [handleRecordingStart, requestRecordingStop]);
 
@@ -714,6 +784,25 @@ function Settings() {
       setStartupLoading(false);
     }
   }, [startupEnabled, startupLoading, t]);
+
+  const handleBubblePositionReset = useCallback(async () => {
+    if (bubbleResetLoading) {
+      return;
+    }
+
+    setBubbleResetLoading(true);
+    setBubbleResetMessage("");
+
+    try {
+      await resetBubbleWindowPosition();
+      setBubbleResetMessage(t("settings.statuses.bubblePositionReset"));
+    } catch (error) {
+      logDebug(`Bubble position reset failed: ${error?.message || String(error)}`);
+      setBubbleResetMessage(error.message || t("settings.statuses.bubblePositionResetFailed"));
+    } finally {
+      setBubbleResetLoading(false);
+    }
+  }, [bubbleResetLoading, t]);
 
   const selectedMicrophoneLabel =
     audioDevices.find((device) => device.deviceId === settings.audioInputDeviceId)?.label ||
@@ -1092,6 +1181,36 @@ function Settings() {
                   ))}
                 </select>
               </InputShell>
+            </div>
+
+            <div className="xl:col-span-12">
+              <div className="vp-card flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-vp-text">
+                    {t("settings.labels.bubblePosition")}
+                  </p>
+                  <p className="mt-1 text-sm leading-6 text-vp-muted">
+                    {t("settings.labels.bubblePositionDescription")}
+                  </p>
+                  {bubbleResetMessage ? (
+                    <p className="mt-3 text-xs uppercase tracking-[0.2em] text-vp-muted">
+                      {bubbleResetMessage}
+                    </p>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleBubblePositionReset();
+                  }}
+                  disabled={bubbleResetLoading}
+                  className="vp-btn-secondary min-h-[48px] shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {bubbleResetLoading
+                    ? t("common.loadingEllipsis")
+                    : t("settings.actions.resetBubblePosition")}
+                </button>
+              </div>
             </div>
           </div>
         </Section>

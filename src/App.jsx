@@ -1,11 +1,14 @@
 import { useEffect } from "react";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import LoadingScreen from "./components/LoadingScreen";
+import RecorderBubble from "./components/RecorderBubble";
 import Settings from "./components/Settings";
+import { BUBBLE_WINDOW_LABEL } from "./lib/bubble";
 import { logDebug } from "./lib/debugLog";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useStatsStore } from "./stores/statsStore";
 
-function App() {
+function SettingsRuntime() {
   const initializeSettings = useSettingsStore((state) => state.initialize);
   const initializeStats = useStatsStore((state) => state.initialize);
   const settingsHydrated = useSettingsStore((state) => state.hydrated);
@@ -47,6 +50,22 @@ function App() {
   }
 
   return <Settings />;
+}
+
+function App() {
+  if (typeof window !== "undefined") {
+    try {
+      if (getCurrentWebviewWindow().label === BUBBLE_WINDOW_LABEL) {
+        return <RecorderBubble />;
+      }
+    } catch {
+      if (window.location.pathname === "/bubble") {
+        return <RecorderBubble />;
+      }
+    }
+  }
+
+  return <SettingsRuntime />;
 }
 
 export default App;

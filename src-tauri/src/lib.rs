@@ -1,3 +1,4 @@
+mod bubble;
 mod clipboard;
 mod history;
 mod keyboard;
@@ -17,6 +18,7 @@ use tauri::{
 };
 use tauri_plugin_store::StoreExt;
 
+use crate::bubble::{get_bubble_state, set_bubble_state};
 use crate::clipboard::{copy_text_to_clipboard, restore_clipboard, save_clipboard, set_and_paste};
 use crate::history::{
     clear_history_entries, delete_history_entry, get_usage_stats, init_history_database,
@@ -142,6 +144,8 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
+            get_bubble_state,
+            set_bubble_state,
             copy_text_to_clipboard,
             save_clipboard,
             restore_clipboard,

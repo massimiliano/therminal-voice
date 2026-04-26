@@ -1,43 +1,27 @@
 import { create } from "zustand";
 import { emit } from "@tauri-apps/api/event";
-import { load } from "@tauri-apps/plugin-store";
 import {
   DEFAULTS,
   DEFAULT_SETTINGS_SECTIONS,
   getDefaultRewritePrompt,
   migrateRewritePromptTemplate,
 } from "../lib/constants";
-
-let settingsStorePromise;
-
-async function getSettingsStore() {
-  if (!settingsStorePromise) {
-    settingsStorePromise = load("settings.json", { autoSave: false });
-  }
-
-  return settingsStorePromise;
-}
+import { getSettingsStore, persistSettingsPatch } from "../lib/settingsStorage";
 
 async function persistSettings(state) {
-  const store = await getSettingsStore();
-
-  await Promise.all(
-    Object.entries({
-      apiKey: state.apiKey,
-      whisperModel: state.whisperModel,
-      rewriteModel: state.rewriteModel,
-      language: state.language,
-      uiLanguage: state.uiLanguage,
-      audioInputDeviceId: state.audioInputDeviceId,
-      rewriteEnabled: state.rewriteEnabled,
-      rewritePrompt: state.rewritePrompt,
-      startShortcut: state.startShortcut,
-      stopShortcut: state.stopShortcut,
-      settingsSections: state.settingsSections,
-    }).map(([key, value]) => store.set(key, value)),
-  );
-
-  await store.save();
+  await persistSettingsPatch({
+    apiKey: state.apiKey,
+    whisperModel: state.whisperModel,
+    rewriteModel: state.rewriteModel,
+    language: state.language,
+    uiLanguage: state.uiLanguage,
+    audioInputDeviceId: state.audioInputDeviceId,
+    rewriteEnabled: state.rewriteEnabled,
+    rewritePrompt: state.rewritePrompt,
+    startShortcut: state.startShortcut,
+    stopShortcut: state.stopShortcut,
+    settingsSections: state.settingsSections,
+  });
 }
 
 async function emitShortcutsChanged(state) {

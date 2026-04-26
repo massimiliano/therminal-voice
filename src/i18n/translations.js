@@ -114,6 +114,9 @@ export const translations = {
         whisperModel: "Modello Whisper",
         transcriptionLanguage: "Lingua trascrizione",
         interfaceLanguage: "Lingua interfaccia",
+        bubblePosition: "Posizione bubble",
+        bubblePositionDescription:
+          "Riporta la bubble in basso al centro, sopra la barra di Windows, se finisce fuori schermo o in una posizione scomoda.",
         microphone: "Microfono",
         startShortcut: "Scorciatoia avvio",
         stopShortcut: "Scorciatoia stop",
@@ -134,6 +137,7 @@ export const translations = {
         recordStartShortcut: "Registra avvio",
         recordStopShortcut: "Registra stop",
         pressKeys: "Premi i tasti...",
+        resetBubblePosition: "Reset posizione bubble",
         favoritesOnly: "Solo preferiti",
         deleteAll: "Elimina tutto",
       },
@@ -151,6 +155,8 @@ export const translations = {
           "",
         startupOnWindowsEnabled: "Avvio automatico attivo",
         startupOnWindowsDisabled: "Avvio automatico disattivato",
+        bubblePositionReset: "Bubble riposizionata",
+        bubblePositionResetFailed: "Reset posizione bubble non riuscito",
         shortcutHoldMode:
           "Stessa scorciatoia: alla pressione avvia la registrazione, al rilascio la ferma.",
         shortcutSplitMode:
@@ -382,6 +388,9 @@ export const translations = {
         whisperModel: "Whisper model",
         transcriptionLanguage: "Transcription language",
         interfaceLanguage: "Interface language",
+        bubblePosition: "Bubble position",
+        bubblePositionDescription:
+          "Move the bubble back to bottom center, above the Windows taskbar, if it ends up off-screen or in an awkward place.",
         microphone: "Microphone",
         startShortcut: "Start shortcut",
         stopShortcut: "Stop shortcut",
@@ -402,6 +411,7 @@ export const translations = {
         recordStartShortcut: "Record start",
         recordStopShortcut: "Record stop",
         pressKeys: "Press keys...",
+        resetBubblePosition: "Reset bubble position",
         favoritesOnly: "Favorites only",
         deleteAll: "Delete all",
       },
@@ -418,6 +428,8 @@ export const translations = {
         supportsShortcut: "",
         startupOnWindowsEnabled: "Startup enabled",
         startupOnWindowsDisabled: "Startup disabled",
+        bubblePositionReset: "Bubble repositioned",
+        bubblePositionResetFailed: "Bubble position reset failed",
         shortcutHoldMode:
           "Same shortcut: press starts recording and release stops it.",
         shortcutSplitMode:

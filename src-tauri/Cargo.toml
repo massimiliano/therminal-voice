@@ -1,6 +1,6 @@
 [package]
 name = "therminal-voice"
-version = "0.1.12"
+version = "0.1.13"
 description = "Hold to record, transcribe with Groq, optionally rewrite, and paste."
 authors = ["Therminal Voice"]
 edition = "2021"

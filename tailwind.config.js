@@ -46,6 +46,10 @@ export default {
           from: { opacity: "0", transform: "scale(0.96)" },
           to: { opacity: "1", transform: "scale(1)" },
         },
+        scanLine: {
+          "0%, 100%": { transform: "translateX(-8px)", opacity: "0.28" },
+          "50%": { transform: "translateX(8px)", opacity: "0.82" },
+        },
       },
       animation: {
         breathe: "breathe 3s ease-in-out infinite",
@@ -53,6 +57,7 @@ export default {
         "spin-slow": "spinSlow 0.9s linear infinite",
         wave: "wave 1s ease-in-out infinite",
         "fade-in-scale": "fadeInScale 0.18s ease-out forwards",
+        "scan-line": "scanLine 1.35s ease-in-out infinite",
       },
       boxShadow: {
         panel: "0 24px 80px rgba(0, 0, 0, 0.55)",
