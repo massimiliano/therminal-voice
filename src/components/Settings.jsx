@@ -11,6 +11,7 @@ import History from "./History";
 import Stats from "./Stats";
 import UsageAnalytics from "./UsageAnalytics";
 import { useRecorder } from "../hooks/useRecorder";
+import { wavDurationMs } from "../hooks/useNativeRecorder";
 import { useI18n } from "../i18n/useI18n";
 import {
   DEFAULT_SETTINGS_SECTIONS,
@@ -313,7 +314,9 @@ function MacPermissions() {
   }
 
   const accessibilityGranted = permissions.accessibility === "granted";
-  const listenerReady = accessibilityGranted && permissions.keyListenerRunning;
+  // Il gesto e confermato solo quando il tap ha davvero visto passare dei tasti:
+  // i permessi da soli non bastano a dirlo, e neanche il tap creato con successo.
+  const listenerReady = permissions.keyListenerRunning && permissions.keyListenerReceiving;
 
   return (
     <div className="vp-card space-y-4 p-4">
@@ -646,15 +649,31 @@ function Settings() {
       setPhase("transcribing");
       setLastPipelineMessage("");
 
-      const audioBlob = await recorderActionsRef.current.stop();
+      let audioBlob;
+
+      try {
+        audioBlob = await recorderActionsRef.current.stop();
+      } catch (error) {
+        if (error?.message === "SILENCE") {
+          throw new Error(t("errors.noSpeech"));
+        }
+
+        throw error;
+      }
+
       logDebug(`Settings audio blob ready size=${audioBlob.size}`);
 
-      // Un tocco al gesto invece di una tenuta produce un webm senza frame audio, e
+      // Con la registrazione nativa la durata vera sta nel file: il cronometro
+      // dell'interfaccia puo sbagliare, perche una finestra nascosta viene rallentata.
+      const capturedMs =
+        audioBlob.type === "audio/wav" ? wavDurationMs(audioBlob.size) : recordingDurationMs;
+
+      // Un tocco al gesto invece di una tenuta produce un file senza campioni utili, e
       // l'API risponde "could not process file". Meglio dirlo qui, con parole utili,
       // che far viaggiare un file inutile e mostrare l'errore del server.
-      if (recordingDurationMs < MIN_RECORDING_MS || audioBlob.size < MIN_AUDIO_BYTES) {
+      if (capturedMs < MIN_RECORDING_MS || audioBlob.size < MIN_AUDIO_BYTES) {
         logDebug(
-          `Settings registrazione troppo breve: durata=${recordingDurationMs}ms size=${audioBlob.size}`,
+          `Settings registrazione troppo breve: durata=${Math.round(capturedMs)}ms size=${audioBlob.size}`,
         );
         throw new Error(t("errors.recordingTooShort"));
       }

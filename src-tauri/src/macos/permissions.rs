@@ -17,6 +17,8 @@ use core_foundation::{
 };
 use serde::Serialize;
 
+use crate::logger::log_debug;
+
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> bool;
@@ -128,6 +130,58 @@ pub fn microphone_state() -> PermissionState {
     }
 }
 
+/// Mostra il dialogo di sistema per il microfono e attende la risposta dell'utente.
+///
+/// Serve chiamarla esplicitamente: aprire lo stream di cattura non fa comparire alcuna
+/// richiesta, il sistema si limita a consegnare campioni a zero. Il risultato sarebbe
+/// una registrazione muta senza spiegazione.
+pub fn request_microphone_blocking() -> PermissionState {
+    use objc2::{class, msg_send};
+
+    let current = microphone_state();
+
+    if current != PermissionState::NotDetermined {
+        return current;
+    }
+
+    // Il completion handler qui non serve a nulla: quello che conta e che la richiesta
+    // parta e che si aspetti la risposta dell'utente. Lo stato di autorizzazione e
+    // l'unica fonte affidabile, e va interrogato finche non cambia.
+    let block = block2::RcBlock::new(|_granted: objc2::runtime::Bool| {});
+
+    unsafe {
+        let class = class!(AVCaptureDevice);
+        let _: () = msg_send![
+            class,
+            requestAccessForMediaType: AVMediaTypeAudio,
+            completionHandler: &*block
+        ];
+    }
+
+    // Il dialogo e modale per l'utente ma non per noi: senza attesa apriremmo lo
+    // stream mentre la richiesta e ancora a schermo, ricevendo solo silenzio.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+
+    while std::time::Instant::now() < deadline {
+        let state = microphone_state();
+
+        if state != PermissionState::NotDetermined {
+            log_debug(format!("permesso microfono risolto: {state:?}"));
+            return state;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+
+    log_debug("permesso microfono: nessuna risposta entro il tempo previsto");
+    microphone_state()
+}
+
+#[tauri::command]
+pub fn request_microphone_permission() -> PermissionState {
+    request_microphone_blocking()
+}
+
 pub fn snapshot() -> PermissionsSnapshot {
     let accessibility = accessibility_state();
 
@@ -139,8 +193,11 @@ pub fn snapshot() -> PermissionsSnapshot {
         // restituisce un tap valido, che pero non ricevera mai un evento. Riportare
         // "attivo" solo perche il tap esiste farebbe dire all'app che va tutto bene
         // mentre il gesto non funziona.
-        key_listener_running: input_monitoring_state() == PermissionState::Granted
-            && crate::macos::event_tap::is_running(),
+        // Verificato sul campo: IOHIDCheckAccess puo riportare "negato" mentre il tap
+        // riceve eventi regolarmente, perche l'accessibilita concessa gli basta.
+        // L'unica prova che vale e il traffico vero, quindi il permesso non decide
+        // da solo se il gesto sia attivo.
+        key_listener_running: crate::macos::event_tap::is_running(),
         key_listener_receiving: crate::macos::event_tap::has_received_events(),
     }
 }

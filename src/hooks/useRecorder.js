@@ -2,10 +2,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { translate } from "../i18n/useI18n";
 import { resolveRecordingMimeType } from "../lib/audioFormat";
 import { logDebug } from "../lib/debugLog";
+import { IS_MAC } from "../lib/platform";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useNativeRecorder } from "./useNativeRecorder";
 
-
+/// Su macOS la registrazione passa dal backend nativo, altrove da MediaRecorder.
+/// La scelta e fissa per piattaforma, quindi l'ordine degli hook resta stabile.
 export function useRecorder(deviceId = "") {
+  const nativeRecorder = useNativeRecorder();
+  const webRecorder = useWebRecorder(deviceId);
+
+  return IS_MAC ? nativeRecorder : webRecorder;
+}
+
+function useWebRecorder(deviceId = "") {
   const uiLanguage = useSettingsStore((state) => state.uiLanguage);
   const [isRecording, setIsRecording] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);

@@ -94,7 +94,7 @@ export const translations = {
         openAccessibility: "Apri Accessibilità",
         openMicrophone: "Apri Microfono",
         activateListener: "Attiva il gesto",
-        listenerReady: "Il gesto di dettatura è attivo.",
+        listenerReady: "Il gesto di dettatura è attivo e riceve i tasti.",
         listenerStopped:
           "Il gesto di dettatura non è attivo. Concedi Monitoraggio input, poi attivalo qui senza riavviare l'app.",
       },
@@ -401,7 +401,7 @@ export const translations = {
         openAccessibility: "Open Accessibility",
         openMicrophone: "Open Microphone",
         activateListener: "Turn on the gesture",
-        listenerReady: "The dictation gesture is active.",
+        listenerReady: "The dictation gesture is active and receiving keys.",
         listenerStopped:
           "The dictation gesture is off. Grant Input Monitoring, then turn it on here without restarting the app.",
       },

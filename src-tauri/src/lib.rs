@@ -203,11 +203,19 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             crate::macos::permissions::request_input_monitoring_permission,
             #[cfg(target_os = "macos")]
+            crate::macos::permissions::request_microphone_permission,
+            #[cfg(target_os = "macos")]
             crate::macos::permissions::open_privacy_settings,
             #[cfg(target_os = "macos")]
             retry_key_listener,
             #[cfg(target_os = "macos")]
-            pin_bubble_window
+            pin_bubble_window,
+            #[cfg(target_os = "macos")]
+            crate::macos::audio::start_audio_capture,
+            #[cfg(target_os = "macos")]
+            crate::macos::audio::stop_audio_capture,
+            #[cfg(target_os = "macos")]
+            crate::macos::audio::get_audio_level
         ])
         .setup(move |app| {
             app.manage(shortcut_registration.clone());
