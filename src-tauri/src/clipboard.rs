@@ -1,10 +1,9 @@
-use std::{
-    sync::{Mutex, OnceLock},
-    thread,
-    time::Duration,
-};
+use std::sync::{Mutex, OnceLock};
+#[cfg(not(target_os = "macos"))]
+use std::{thread, time::Duration};
 
 use arboard::Clipboard;
+#[cfg(not(target_os = "macos"))]
 use rdev::{simulate, EventType, Key, SimulateError};
 
 fn clipboard_snapshot() -> &'static Mutex<Option<String>> {
@@ -20,19 +19,18 @@ where
     action(&mut clipboard)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn simulate_key(event_type: EventType) -> Result<(), SimulateError> {
     simulate(&event_type)?;
     thread::sleep(Duration::from_millis(20));
     Ok(())
 }
 
-/// Il modificatore dell'incolla cambia sistema: Command su macOS, Control altrove.
+/// Su macOS l'incolla passa da `macos::paste`, che usa Command: qui resta il
+/// percorso delle altre piattaforme.
+#[cfg(not(target_os = "macos"))]
 fn paste_modifier() -> Key {
-    if cfg!(target_os = "macos") {
-        Key::MetaLeft
-    } else {
-        Key::ControlLeft
-    }
+    Key::ControlLeft
 }
 
 fn restore_clipboard_inner() -> Result<(), String> {
@@ -69,34 +67,45 @@ pub fn restore_clipboard() -> Result<(), String> {
 
 #[tauri::command]
 pub fn set_and_paste(text: String) -> Result<(), String> {
-    // Su macOS si prova prima la scrittura diretta nel campo a fuoco: non tocca gli
-    // appunti dell'utente e non dipende da una simulazione di tasti. Dove non e
-    // possibile, si torna all'incolla classico senza che l'utente se ne accorga.
+    // Su macOS l'incolla ha un percorso dedicato: salva ogni rappresentazione degli
+    // appunti, marca il proprio contenuto come temporaneo e lo rimette a posto solo
+    // se nel frattempo l'utente non ha copiato altro.
+    //
+    // La scrittura diretta via API di Accessibilita e stata provata e scartata: in
+    // VS Code, Google Docs e Pages riesce senza inserire niente, e un fallimento che
+    // non si puo intercettare fa sparire la dettatura senza lasciare traccia.
     #[cfg(target_os = "macos")]
-    if crate::macos::text_insert::insert_into_focused_element(&text) {
-        return Ok(());
+    {
+        if let Some(app_name) = crate::macos::text_insert::frontmost_application_name() {
+            crate::logger::log_debug(format!("incolla verso {app_name}"));
+        }
+
+        return crate::macos::paste::paste_at_cursor(&text);
     }
 
-    with_clipboard(|clipboard| {
-        clipboard
-            .set_text(text.clone())
-            .map_err(|error| error.to_string())
-    })?;
-    thread::sleep(Duration::from_millis(50));
+    #[cfg(not(target_os = "macos"))]
+    {
+        with_clipboard(|clipboard| {
+            clipboard
+                .set_text(text.clone())
+                .map_err(|error| error.to_string())
+        })?;
+        thread::sleep(Duration::from_millis(50));
 
-    let modifier = paste_modifier();
+        let modifier = paste_modifier();
 
-    simulate_key(EventType::KeyPress(modifier)).map_err(|error| error.to_string())?;
-    simulate_key(EventType::KeyPress(Key::KeyV)).map_err(|error| error.to_string())?;
-    simulate_key(EventType::KeyRelease(Key::KeyV)).map_err(|error| error.to_string())?;
-    simulate_key(EventType::KeyRelease(modifier)).map_err(|error| error.to_string())?;
+        simulate_key(EventType::KeyPress(modifier)).map_err(|error| error.to_string())?;
+        simulate_key(EventType::KeyPress(Key::KeyV)).map_err(|error| error.to_string())?;
+        simulate_key(EventType::KeyRelease(Key::KeyV)).map_err(|error| error.to_string())?;
+        simulate_key(EventType::KeyRelease(modifier)).map_err(|error| error.to_string())?;
 
-    thread::spawn(|| {
-        thread::sleep(Duration::from_millis(500));
-        let _ = restore_clipboard_inner();
-    });
+        thread::spawn(|| {
+            thread::sleep(Duration::from_millis(500));
+            let _ = restore_clipboard_inner();
+        });
 
-    Ok(())
+        Ok(())
+    }
 }
 
 #[tauri::command]
