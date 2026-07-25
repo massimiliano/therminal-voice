@@ -4,6 +4,7 @@ import {
   DEFAULTS,
   DEFAULT_SETTINGS_SECTIONS,
   getDefaultRewritePrompt,
+  migrateRewriteModel,
   migrateRewritePromptTemplate,
 } from "../lib/constants";
 import { getSettingsStore, persistSettingsPatch } from "../lib/settingsStorage";
@@ -77,10 +78,12 @@ export const useSettingsStore = create((set, get) => ({
       nextState.rewritePrompt,
       nextState.uiLanguage,
     );
+    const migratedRewriteModel = migrateRewriteModel(nextState.rewriteModel);
 
     set({
       ...nextState,
       rewritePrompt: migratedRewritePrompt,
+      rewriteModel: migratedRewriteModel,
       startShortcut: migratedStartShortcut,
       stopShortcut: migratedStopShortcut,
       settingsSections: {
@@ -90,7 +93,10 @@ export const useSettingsStore = create((set, get) => ({
       hydrated: true,
     });
 
-    if (migratedRewritePrompt !== nextState.rewritePrompt) {
+    if (
+      migratedRewritePrompt !== nextState.rewritePrompt ||
+      migratedRewriteModel !== nextState.rewriteModel
+    ) {
       await persistSettings(useSettingsStore.getState());
     }
   },

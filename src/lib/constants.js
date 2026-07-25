@@ -3,11 +3,33 @@ export const WHISPER_MODELS = [
   { id: "whisper-large-v3" },
 ];
 
+// I modelli di riscrittura sono tutti a reasoning: senza un tetto esplicito al ragionamento
+// bruciano centinaia di token per correggere due virgole, e qwen restituisce il proprio
+// monologo interno al posto del testo. reasoningEffort tiene la riscrittura sotto il mezzo secondo.
 export const REWRITE_MODELS = [
-  { id: "llama-3.3-70b-versatile" },
-  { id: "llama-3.1-8b-instant" },
-  { id: "mixtral-8x7b-32768" },
+  { id: "qwen/qwen3.6-27b", reasoningEffort: "none" },
+  { id: "openai/gpt-oss-120b", reasoningEffort: "low" },
+  { id: "openai/gpt-oss-20b", reasoningEffort: "low" },
 ];
+
+// Groq ha spento mixtral-8x7b-32768 il 20 marzo 2025 e spegne i due Llama il 16 agosto 2026.
+const RETIRED_REWRITE_MODELS = {
+  "mixtral-8x7b-32768": "qwen/qwen3.6-27b",
+  "llama-3.1-8b-instant": "qwen/qwen3.6-27b",
+  "llama-3.3-70b-versatile": "qwen/qwen3.6-27b",
+};
+
+export function getRewriteModelOptions(modelId) {
+  return REWRITE_MODELS.find((model) => model.id === modelId) ?? {};
+}
+
+export function migrateRewriteModel(modelId) {
+  if (typeof modelId !== "string" || !modelId.trim()) {
+    return DEFAULTS.rewriteModel;
+  }
+
+  return RETIRED_REWRITE_MODELS[modelId] ?? modelId;
+}
 
 export const TRANSCRIPTION_LANGUAGES = [
   { code: "it" },
@@ -86,7 +108,7 @@ export function migrateRewritePromptTemplate(prompt, uiLanguage = "it") {
 export const DEFAULTS = {
   apiKey: "",
   whisperModel: "whisper-large-v3-turbo",
-  rewriteModel: "llama-3.3-70b-versatile",
+  rewriteModel: "qwen/qwen3.6-27b",
   language: "it",
   uiLanguage: "it",
   audioInputDeviceId: "",

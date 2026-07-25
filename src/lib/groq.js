@@ -1,5 +1,5 @@
 import { fetch } from "@tauri-apps/plugin-http";
-import { REWRITE_PROMPT_PLACEHOLDER } from "./constants";
+import { getRewriteModelOptions, REWRITE_PROMPT_PLACEHOLDER } from "./constants";
 
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
 const REWRITE_INPUT_TAG = "rewrite_input";
@@ -79,6 +79,7 @@ function buildRewritePromptTemplate(promptTemplate, text) {
 }
 
 export async function rewrite(text, apiKey, model, systemPrompt) {
+  const { reasoningEffort } = getRewriteModelOptions(model);
   const response = await fetch(`${GROQ_BASE_URL}/chat/completions`, {
     method: "POST",
     headers: {
@@ -89,6 +90,7 @@ export async function rewrite(text, apiKey, model, systemPrompt) {
       model,
       temperature: 0.3,
       max_tokens: 2048,
+      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
       messages: [
         {
           role: "system",
@@ -107,7 +109,26 @@ export async function rewrite(text, apiKey, model, systemPrompt) {
   }
 
   const data = await response.json();
-  return data?.choices?.[0]?.message?.content?.trim() || text;
+  const content = data?.choices?.[0]?.message?.content ?? "";
+
+  return stripReasoningLeak(content) || text;
+}
+
+// Alcuni modelli a reasoning lasciano il monologo interno dentro il testo della risposta.
+// Senza questa pulizia finirebbe incollato al posto della trascrizione.
+function stripReasoningLeak(content) {
+  const withoutThinkBlocks = content
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^[\s\S]*<\/think>/i, "");
+
+  const cleaned = withoutThinkBlocks.trim();
+
+  // Un <think> aperto e mai chiuso significa risposta troncata: non c'è testo utilizzabile.
+  if (/<think>/i.test(cleaned)) {
+    return "";
+  }
+
+  return cleaned;
 }
 
 export async function testGroqConnection(apiKey) {

@@ -23,15 +23,22 @@ fn timestamp_string() -> String {
 }
 
 fn resolve_log_path(app: &AppHandle) -> Result<PathBuf, String> {
+    // Scrivere accanto all'eseguibile non è praticabile su macOS: quella cartella sta dentro
+    // il bundle .app firmato, dove la scrittura fallisce o invalida la firma.
+    #[cfg(not(target_os = "macos"))]
     if let Ok(current_exe) = std::env::current_exe() {
         if let Some(parent) = current_exe.parent() {
             return Ok(parent.join("therminal-voice-debug.log"));
         }
     }
 
-    let app_data_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
-    fs::create_dir_all(&app_data_dir).map_err(|error| error.to_string())?;
-    Ok(app_data_dir.join("therminal-voice-debug.log"))
+    let log_dir = app
+        .path()
+        .app_log_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|error| error.to_string())?;
+    fs::create_dir_all(&log_dir).map_err(|error| error.to_string())?;
+    Ok(log_dir.join("therminal-voice-debug.log"))
 }
 
 fn write_log_line(line: &str) -> Result<(), String> {

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Senza questa chiave macOS termina il processo al primo accesso al microfono. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Therminal Voice usa il microfono per registrare quello che detti e trasformarlo in testo.</string>
+</dict>
+</plist>

@@ -225,7 +225,6 @@ function Settings() {
   const setUiLanguage = useSettingsStore((state) => state.setUiLanguage);
   const settingsSections = useSettingsStore((state) => state.settingsSections);
   const toggleSettingsSection = useSettingsStore((state) => state.toggleSettingsSection);
-  const addSession = useStatsStore((state) => state.addSession);
   const { start, stop, audioLevel, isRecording } = useRecorder(settings.audioInputDeviceId);
   const [showApiKey, setShowApiKey] = useState(false);
   const [testState, setTestState] = useState({ status: "idle", message: "" });
@@ -481,14 +480,7 @@ function Settings() {
       setPhase("pasting");
       setLastPipelineMessage("");
       await invoke("set_and_paste", { text: finalText });
-      await addSession({
-        recordingMs:
-          transcription.duration > 0
-            ? Math.round(transcription.duration * 1000)
-            : recordingDurationMs,
-        words: finalText.split(/\s+/).filter(Boolean).length,
-        rewriteMs,
-      });
+      // Le statistiche le ricalcola il backend dallo storico ed emette stats-updated.
       await invoke("save_history_entry", {
         payload: {
           text: finalText,
@@ -514,7 +506,7 @@ function Settings() {
     } finally {
       recordingStartedAtRef.current = null;
     }
-  }, [addSession, settings.uiLanguage, showError, t]);
+  }, [settings.uiLanguage, showError, t]);
 
   const handleRecordingStart = useCallback(async () => {
     if (ACTIVE_PHASES.has(phaseRef.current) || startPendingRef.current || isRecording) {

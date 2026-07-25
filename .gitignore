@@ -13,3 +13,6 @@ Thumbs.db
 coverage/
 .claude/
 .codex/
+
+# Build artifacts macOS
+src-tauri/target/

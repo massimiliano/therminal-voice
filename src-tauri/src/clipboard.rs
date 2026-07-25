@@ -26,6 +26,15 @@ fn simulate_key(event_type: EventType) -> Result<(), SimulateError> {
     Ok(())
 }
 
+/// Il modificatore dell'incolla cambia sistema: Command su macOS, Control altrove.
+fn paste_modifier() -> Key {
+    if cfg!(target_os = "macos") {
+        Key::MetaLeft
+    } else {
+        Key::ControlLeft
+    }
+}
+
 fn restore_clipboard_inner() -> Result<(), String> {
     let saved = clipboard_snapshot()
         .lock()
@@ -67,10 +76,12 @@ pub fn set_and_paste(text: String) -> Result<(), String> {
     })?;
     thread::sleep(Duration::from_millis(50));
 
-    simulate_key(EventType::KeyPress(Key::ControlLeft)).map_err(|error| error.to_string())?;
+    let modifier = paste_modifier();
+
+    simulate_key(EventType::KeyPress(modifier)).map_err(|error| error.to_string())?;
     simulate_key(EventType::KeyPress(Key::KeyV)).map_err(|error| error.to_string())?;
     simulate_key(EventType::KeyRelease(Key::KeyV)).map_err(|error| error.to_string())?;
-    simulate_key(EventType::KeyRelease(Key::ControlLeft)).map_err(|error| error.to_string())?;
+    simulate_key(EventType::KeyRelease(modifier)).map_err(|error| error.to_string())?;
 
     thread::spawn(|| {
         thread::sleep(Duration::from_millis(500));

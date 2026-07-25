@@ -33,16 +33,22 @@
   "bundle": {
     "active": true,
     "targets": [
+      "app",
+      "dmg",
       "nsis"
     ],
     "icon": [
       "icons/icon.png",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.icns"
     ],
     "windows": {
       "nsis": {
         "installMode": "currentUser"
       }
+    },
+    "macOS": {
+      "minimumSystemVersion": "14.0"
     }
   }
 }

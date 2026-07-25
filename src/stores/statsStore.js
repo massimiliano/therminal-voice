@@ -82,7 +82,6 @@ export const useStatsStore = create((set, get) => ({
   averageSpeed: () => calculateAverageSpeed(get()),
   estimatedTimeSaved: () => calculateEstimatedTimeSaved(get()),
   efficiency: () => calculateEfficiency(get()),
-  addSession: async () => undefined,
   resetStats: async () => {
     await invoke("reset_usage_stats");
     await get().reload();
