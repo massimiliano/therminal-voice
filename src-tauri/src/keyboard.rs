@@ -27,6 +27,8 @@ pub(crate) struct ModifierShortcut {
     shift: bool,
     alt: bool,
     super_key: bool,
+    /// Solo macOS: il tasto fn, che e il gesto di dettatura piu naturale sui portatili Apple.
+    fn_key: bool,
 }
 
 impl ModifierShortcut {
@@ -35,6 +37,15 @@ impl ModifierShortcut {
             + usize::from(self.shift)
             + usize::from(self.alt)
             + usize::from(self.super_key)
+            + usize::from(self.fn_key)
+    }
+
+    /// fn da solo basta: non collide con nulla perche il tap resta in sola lettura e
+    /// le combinazioni fn+tasto vengono annullate appena arriva il secondo tasto.
+    /// Gli altri modificatori da soli no: Shift o Cmd premuti mentre scrivi
+    /// farebbero partire una dettatura a ogni maiuscola.
+    fn is_usable_alone(self) -> bool {
+        self.fn_key && self.count() == 1
     }
 
     fn matches_pressed(self, pressed: &PressedModifiers) -> bool {
@@ -42,11 +53,15 @@ impl ModifierShortcut {
             && self.shift == pressed.shift
             && self.alt == pressed.alt
             && self.super_key == pressed.super_key
+            && self.fn_key == pressed.fn_key
     }
 
     fn display(self) -> String {
         let mut parts = Vec::new();
 
+        if self.fn_key {
+            parts.push("fn");
+        }
         if self.control {
             parts.push("Ctrl");
         }
@@ -57,7 +72,7 @@ impl ModifierShortcut {
             parts.push("Alt");
         }
         if self.super_key {
-            parts.push("Win");
+            parts.push(if cfg!(target_os = "macos") { "Cmd" } else { "Win" });
         }
 
         parts.join("+")
@@ -70,6 +85,14 @@ struct PressedModifiers {
     shift: bool,
     alt: bool,
     super_key: bool,
+    fn_key: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl PressedModifiers {
+    fn is_empty(self) -> bool {
+        !self.control && !self.shift && !self.alt && !self.super_key && !self.fn_key
+    }
 }
 
 impl PressedModifiers {
@@ -222,12 +245,16 @@ fn parse_modifier_token(modifier_shortcut: &mut ModifierShortcut, token: &str) -
             modifier_shortcut.shift = true;
             true
         }
-        "alt" => {
+        "alt" | "option" => {
             modifier_shortcut.alt = true;
             true
         }
-        "win" | "meta" | "super" => {
+        "win" | "meta" | "super" | "cmd" | "command" => {
             modifier_shortcut.super_key = true;
+            true
+        }
+        "fn" | "function" => {
+            modifier_shortcut.fn_key = true;
             true
         }
         _ => false,
@@ -257,14 +284,23 @@ pub fn shortcut_from_string(value: &str) -> ShortcutConfig {
             match token.as_str() {
                 "ctrl" | "control" => modifiers |= Modifiers::CONTROL,
                 "shift" => modifiers |= Modifiers::SHIFT,
-                "alt" => modifiers |= Modifiers::ALT,
-                "win" | "meta" | "super" => modifiers |= Modifiers::SUPER,
+                "alt" | "option" => modifiers |= Modifiers::ALT,
+                "win" | "meta" | "super" | "cmd" | "command" => modifiers |= Modifiers::SUPER,
+                // fn non esiste per il registrar di scorciatoie del sistema: passa
+                // solo dall'event tap, quindi non contribuisce ai Modifiers.
                 _ => {}
             }
             continue;
         }
 
         trigger = map_trigger_key(token);
+    }
+
+    // fn combinato con un tasto normale non e registrabile come scorciatoia globale:
+    // il sistema non espone fn al registrar. Va trattato come modifier-only.
+    if modifier_shortcut.fn_key && trigger.is_some() {
+        log_debug("fn con tasto normale non e registrabile, uso la scorciatoia predefinita");
+        return fallback_shortcuts().start;
     }
 
     if let Some(trigger) = trigger {
@@ -275,7 +311,7 @@ pub fn shortcut_from_string(value: &str) -> ShortcutConfig {
             log_debug("shortcut parsed with modifiers");
             ShortcutConfig::Global(Shortcut::new(Some(modifiers), trigger))
         }
-    } else if modifier_shortcut.count() >= 2 {
+    } else if modifier_shortcut.count() >= 2 || modifier_shortcut.is_usable_alone() {
         log_debug(format!(
             "modifier-only shortcut accepted via low-level listener: {}",
             modifier_shortcut.display()
@@ -405,11 +441,126 @@ fn start_modifier_shortcut_listener<R: Runtime>(
     });
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+fn emit_recording_cancel<R: Runtime>(app: &AppHandle<R>, registration: &ShortcutRegistration) {
+    if registration.is_recording.swap(false, Ordering::SeqCst) {
+        let _ = app.emit("recording-cancel", ());
+        log_debug("emitted recording-cancel");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn start_modifier_shortcut_listener<R: Runtime>(
+    app: &AppHandle<R>,
+    registration: Arc<ShortcutRegistration>,
+) {
+    use crate::macos::event_tap::{self, TapEvent};
+
+    if registration
+        .modifier_listener_started
+        .swap(true, Ordering::SeqCst)
+    {
+        return;
+    }
+
+    let app_handle = app.clone();
+    let listener_registration = registration.clone();
+
+    let result = event_tap::start(Box::new(move |event| {
+        let registration = &listener_registration;
+        let hold_mode = registration.hold_mode.load(Ordering::SeqCst);
+        let start_modifier = registration
+            .start_modifier_only
+            .lock()
+            .ok()
+            .and_then(|shortcut| *shortcut);
+        let stop_modifier = registration
+            .stop_modifier_only
+            .lock()
+            .ok()
+            .and_then(|shortcut| *shortcut);
+
+        match event {
+            // Un tasto normale premuto durante la tenuta significa che l'utente sta
+            // facendo una combinazione (fn+F1, fn+backspace), non dettando.
+            TapEvent::KeyDown => {
+                if hold_mode && registration.is_recording.load(Ordering::SeqCst) {
+                    emit_recording_cancel(&app_handle, &registration);
+                }
+            }
+            TapEvent::Modifiers(flags) => {
+                log_debug(format!(
+                    "modificatori: ctrl={} shift={} alt={} cmd={} fn={}",
+                    flags.control, flags.shift, flags.alt, flags.command, flags.fn_key
+                ));
+                let pressed = PressedModifiers {
+                    control: flags.control,
+                    shift: flags.shift,
+                    alt: flags.alt,
+                    super_key: flags.command,
+                    fn_key: flags.fn_key,
+                };
+
+                if hold_mode {
+                    let Some(current) = start_modifier else {
+                        return;
+                    };
+
+                    if current.matches_pressed(&pressed) {
+                        emit_recording_start(&app_handle, &registration);
+                    } else if registration.is_recording.load(Ordering::SeqCst) {
+                        emit_recording_stop(&app_handle, &registration);
+                    }
+
+                    return;
+                }
+
+                // Con avvio e stop distinti l'attivazione avviene sulla pressione, e
+                // il rilascio completo dei modificatori riarma il gesto successivo.
+                if pressed.is_empty() {
+                    return;
+                }
+
+                if start_modifier.is_some_and(|shortcut| shortcut.matches_pressed(&pressed)) {
+                    emit_recording_start(&app_handle, &registration);
+                }
+
+                if stop_modifier.is_some_and(|shortcut| shortcut.matches_pressed(&pressed)) {
+                    emit_recording_stop(&app_handle, &registration);
+                }
+            }
+        }
+    }));
+
+    match result {
+        Ok(()) => log_debug("listener modificatori macOS attivo"),
+        Err(error) => {
+            log_debug(format!("listener modificatori macOS non avviato: {error}"));
+            // Riarmiamo il flag: appena l'utente concede l'accessibilita si puo ritentare
+            // senza riavviare l'app.
+            registration
+                .modifier_listener_started
+                .store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn start_modifier_shortcut_listener<R: Runtime>(
     _app: &AppHandle<R>,
     _registration: Arc<ShortcutRegistration>,
 ) {
+}
+
+/// Riprova ad agganciare il listener di basso livello.
+///
+/// Serve dopo che l'utente concede l'accessibilita: il permesso non e retroattivo sui
+/// tap gia falliti, e senza questo l'unico modo per far ripartire il gesto e riavviare l'app.
+pub fn retry_modifier_listener<R: Runtime>(
+    app: &AppHandle<R>,
+    registration: Arc<ShortcutRegistration>,
+) {
+    start_modifier_shortcut_listener(app, registration);
 }
 
 pub fn register_shortcut_listener<R: Runtime>(

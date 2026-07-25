@@ -10,61 +10,56 @@ import {
 } from "../lib/bubble";
 import { buildBubblePosition } from "../lib/bubbleWindow";
 import { logDebug } from "../lib/debugLog";
+import { IS_MAC } from "../lib/platform";
 import { persistSettingsPatch } from "../lib/settingsStorage";
 
 const bubbleWindow = getCurrentWebviewWindow();
-const APP_NAME = "Therminal Voice";
 
-const PHASE_STYLES = {
-  idle: {
-    core: "rgba(98, 216, 200, 0.98)",
-    halo: "rgba(98, 216, 200, 0.44)",
-    ring: "rgba(98, 216, 200, 0.58)",
-    border: "rgba(98, 216, 200, 0.18)",
-  },
-  transcribing: {
-    core: "rgba(216, 154, 86, 0.98)",
-    halo: "rgba(216, 154, 86, 0.48)",
-    ring: "rgba(239, 191, 120, 0.7)",
-    border: "rgba(216, 154, 86, 0.24)",
-  },
-  rewriting: {
-    core: "rgba(98, 216, 200, 0.98)",
-    halo: "rgba(98, 216, 200, 0.48)",
-    ring: "rgba(142, 240, 220, 0.7)",
-    border: "rgba(98, 216, 200, 0.24)",
-  },
-  pasting: {
-    core: "rgba(102, 221, 184, 0.98)",
-    halo: "rgba(102, 221, 184, 0.48)",
-    ring: "rgba(102, 221, 184, 0.7)",
-    border: "rgba(102, 221, 184, 0.24)",
-  },
-  error: {
-    core: "rgba(239, 191, 120, 0.98)",
-    halo: "rgba(239, 191, 120, 0.52)",
-    ring: "rgba(239, 191, 120, 0.76)",
-    border: "rgba(239, 191, 120, 0.3)",
-  },
+/// Il colore racconta il passaggio di stato: caldo mentre parli, freddo quando la
+/// voce e diventata testo. Non e decorazione, e l'unico feedback che l'utente riceve.
+const PHASE_APPEARANCE = {
+  idle: { bar: "rgba(236, 239, 234, 0.55)", glow: "transparent" },
+  starting: { bar: "rgba(224, 138, 60, 0.75)", glow: "rgba(224, 138, 60, 0.25)" },
+  recording: { bar: "rgba(224, 138, 60, 0.98)", glow: "rgba(224, 138, 60, 0.38)" },
+  transcribing: { bar: "rgba(180, 160, 140, 0.95)", glow: "rgba(180, 160, 140, 0.28)" },
+  rewriting: { bar: "rgba(127, 166, 160, 0.95)", glow: "rgba(127, 166, 160, 0.28)" },
+  pasting: { bar: "rgba(127, 166, 160, 0.98)", glow: "rgba(127, 166, 160, 0.34)" },
+  error: { bar: "rgba(224, 138, 60, 0.95)", glow: "rgba(224, 138, 60, 0.3)" },
 };
 
-function BubbleWaveform({ level }) {
-  const heights = [0.34, 0.56, 0.82, 1, 0.76, 0.5].map((factor) => {
-    const base = 4;
-    const amplitude = Math.min(level * 44, 13);
-    return Math.round(base + amplitude * factor);
-  });
+const BAR_COUNT = 5;
+/// Profilo di ampiezza: le barre centrali reagiscono di piu, come una vera forma d'onda.
+const BAR_WEIGHTS = [0.42, 0.78, 1, 0.78, 0.42];
+
+function Waveform({ level, phase }) {
+  const appearance = PHASE_APPEARANCE[phase] || PHASE_APPEARANCE.idle;
+  const isLive = phase === "recording";
+
+  const heights = useMemo(() => {
+    if (!isLive) {
+      return BAR_WEIGHTS.map((weight) => 3 + weight * 3);
+    }
+
+    // Il livello grezzo e piccolo e nervoso: la radice lo apre sui valori bassi,
+    // dove sta il parlato normale, senza far saturare le barre appena si alza la voce.
+    const amplified = Math.min(1, Math.sqrt(Math.max(0, level)) * 1.9);
+    return BAR_WEIGHTS.map((weight) => 3 + amplified * weight * 15);
+  }, [isLive, level]);
 
   return (
-    <div className="flex h-6 items-center justify-center gap-[3px]" aria-hidden="true">
+    <div className="flex h-full items-center justify-center gap-[3px]" aria-hidden="true">
       {heights.map((height, index) => (
         <span
           key={index}
-          className="w-[3px] rounded-full bg-[linear-gradient(180deg,rgba(216,154,86,0.95),rgba(98,216,200,0.9))] animate-wave"
+          className="w-[3px] rounded-full"
           style={{
             height: `${height}px`,
-            opacity: 0.55 + index * 0.06,
-            animationDelay: `${index * 80}ms`,
+            background: appearance.bar,
+            // Solo il colore e l'altezza si animano: sono proprieta che il compositor
+            // gestisce senza rilayout, quindi restano fluide anche sotto carico.
+            transition: isLive
+              ? "height 90ms cubic-bezier(0.22, 1, 0.36, 1), background 220ms ease"
+              : "height 220ms cubic-bezier(0.22, 1, 0.36, 1), background 220ms ease",
           }}
         />
       ))}
@@ -72,61 +67,41 @@ function BubbleWaveform({ level }) {
   );
 }
 
-function TranscribingMotion() {
+function Spinner({ phase }) {
+  const appearance = PHASE_APPEARANCE[phase] || PHASE_APPEARANCE.idle;
+
   return (
-    <div className="flex h-6 items-center justify-center" aria-hidden="true">
-      <span
-        className="h-4 w-4 rounded-full border-2 border-vp-border/70 border-t-vp-gold-soft animate-spin"
-      />
-    </div>
+    <span
+      className="h-[13px] w-[13px] rounded-full border-[1.5px] border-transparent animate-spin-slow"
+      style={{ borderTopColor: appearance.bar, borderRightColor: appearance.bar }}
+      aria-hidden="true"
+    />
   );
 }
 
-function BubbleContent({ phase, audioLevel }) {
-  if (phase === "recording" || phase === "starting") {
+function PillContent({ phase, audioLevel, message }) {
+  if (phase === "error") {
     return (
-      <div className="flex w-full items-center justify-center" data-tauri-drag-region>
-        <BubbleWaveform level={phase === "recording" ? audioLevel : 0.1} />
-      </div>
+      <span className="truncate px-1 text-[11px] font-medium leading-none text-vp-text/90">
+        {message || "Qualcosa non ha funzionato"}
+      </span>
     );
   }
 
-  if (phase === "transcribing") {
-    return (
-      <div className="flex w-full items-center justify-center" data-tauri-drag-region>
-        <TranscribingMotion />
-      </div>
-    );
+  if (phase === "transcribing" || phase === "rewriting" || phase === "pasting") {
+    return <Spinner phase={phase} />;
   }
 
-  return (
-    <span className="w-full truncate text-center text-[10px] font-semibold uppercase tracking-[0.14em] text-vp-text/90" data-tauri-drag-region>
-      {APP_NAME}
-    </span>
-  );
-}
-
-function AppBubble({ phase, audioLevel }) {
-  const appearance = PHASE_STYLES[phase] || PHASE_STYLES.idle;
-
-  return (
-    <div
-      className="relative flex h-full w-full items-center justify-between overflow-hidden rounded-[18px] border bg-vp-bg/85 px-3 py-2 backdrop-blur-md animate-fade-in-scale"
-      style={{
-        borderColor: appearance.border,
-      }}
-      data-tauri-drag-region
-    >
-      <BubbleContent phase={phase} audioLevel={audioLevel} />
-    </div>
-  );
+  return <Waveform level={audioLevel} phase={phase} />;
 }
 
 function RecorderBubble() {
   const [bubbleState, setBubbleState] = useState(DEFAULT_BUBBLE_STATE);
+  const [entered, setEntered] = useState(false);
   const savePositionTimerRef = useRef(null);
   const phase = bubbleState.phase || "idle";
   const size = useMemo(() => getBubbleWindowSize(phase), [phase]);
+  const appearance = PHASE_APPEARANCE[phase] || PHASE_APPEARANCE.idle;
 
   const applyBubbleState = (payload) => {
     setBubbleState((current) => ({
@@ -154,6 +129,14 @@ function RecorderBubble() {
     document.documentElement.style.backgroundImage = "none";
     logDebug("Bubble mounted");
 
+    // Sopra ogni finestra e sopra le app a schermo intero: senza questo la pill
+    // sparisce proprio quando si detta dentro un'app a tutto schermo.
+    if (IS_MAC) {
+      invoke("pin_bubble_window").catch((error) => {
+        logDebug(`Pin della pill fallito: ${error?.message || String(error)}`);
+      });
+    }
+
     return () => {
       logDebug("Bubble unmounted");
       document.body.style.overflow = "";
@@ -164,6 +147,13 @@ function RecorderBubble() {
       document.documentElement.style.background = "";
       document.documentElement.style.backgroundImage = "";
     };
+  }, []);
+
+  // L'ingresso parte al primo frame utile dopo il montaggio, cosi la transizione
+  // ha uno stato di partenza da cui muoversi.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setEntered(true));
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
@@ -206,12 +196,19 @@ function RecorderBubble() {
       });
       addCleanup(unlistenState);
 
+      // onMoved riporta pixel fisici, mentre la posizione va risalvata in punti logici:
+      // sono le stesse unita con cui la finestra viene ricreata al riavvio.
+      const scaleFactor = (await bubbleWindow.scaleFactor().catch(() => 1)) || 1;
+
       const unlistenMoved = await bubbleWindow.onMoved(({ payload }) => {
         if (disposed) {
           return;
         }
 
-        const nextPosition = buildBubblePosition(payload.x, payload.y);
+        const nextPosition = buildBubblePosition(
+          payload.x / scaleFactor,
+          payload.y / scaleFactor,
+        );
 
         if (!nextPosition) {
           return;
@@ -259,15 +256,33 @@ function RecorderBubble() {
     bubbleWindow.startDragging().catch(() => null);
   };
 
+  const isRecording = phase === "recording" || phase === "starting";
+
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-transparent">
+    <div className="flex h-screen w-screen items-end justify-center bg-transparent pb-[6px]">
       <div
         role="presentation"
         onMouseDown={handleMouseDown}
-        className="relative h-full w-full"
+        className="flex items-center justify-center rounded-full px-3"
+        style={{
+          // La pill parte piccola e cresce: l'apertura e il segnale che l'app
+          // sta ascoltando, e arriva prima di qualunque testo.
+          height: isRecording ? "30px" : "26px",
+          minWidth: phase === "error" ? "auto" : isRecording ? "76px" : "56px",
+          maxWidth: "100%",
+          background: "rgba(11, 14, 17, 0.82)",
+          border: "0.5px solid rgba(255, 255, 255, 0.09)",
+          boxShadow: `0 6px 20px rgba(0, 0, 0, 0.32), 0 0 18px ${appearance.glow}`,
+          backdropFilter: "blur(18px) saturate(140%)",
+          WebkitBackdropFilter: "blur(18px) saturate(140%)",
+          opacity: entered ? 1 : 0,
+          transform: entered ? "translateY(0) scale(1)" : "translateY(6px) scale(0.9)",
+          transition:
+            "height 260ms cubic-bezier(0.22, 1, 0.36, 1), min-width 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out, transform 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease",
+        }}
         data-tauri-drag-region
       >
-        <AppBubble phase={phase} audioLevel={bubbleState.audioLevel} />
+        <PillContent phase={phase} audioLevel={bubbleState.audioLevel} message={bubbleState.message} />
       </div>
     </div>
   );

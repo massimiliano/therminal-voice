@@ -3,6 +3,8 @@ mod clipboard;
 mod history;
 mod keyboard;
 mod logger;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use std::sync::Arc;
 
@@ -43,6 +45,16 @@ struct LoadedShortcuts {
     stop: String,
 }
 
+/// Su Mac il gesto naturale e fn tenuto premuto, come nelle app di dettatura di sistema.
+/// Altrove fn non e intercettabile e si resta sulla combinazione classica.
+fn default_shortcut_string() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Fn"
+    } else {
+        "Ctrl+Shift+R"
+    }
+}
+
 fn load_shortcuts(app: &AppHandle) -> LoadedShortcuts {
     let store = app.store("settings.json").ok();
     let legacy_shortcut = store
@@ -60,7 +72,7 @@ fn load_shortcuts(app: &AppHandle) -> LoadedShortcuts {
             _ => None,
         })
         .or_else(|| legacy_shortcut.clone())
-        .unwrap_or_else(|| "Ctrl+Shift+R".to_string());
+        .unwrap_or_else(|| default_shortcut_string().to_string());
     let stop_shortcut = store
         .as_ref()
         .and_then(|store| store.get("stopShortcut"))
@@ -118,6 +130,30 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Alza la pill sopra ogni finestra, comprese le app a schermo intero.
+/// Va chiamata dal frontend appena la finestra della pill esiste.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn pin_bubble_window(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("bubble")
+        .ok_or_else(|| "finestra della pill non trovata".to_string())?;
+
+    crate::macos::window_level::pin_above_everything(&window)
+}
+
+/// Riaggancia l'ascolto dei tasti globali senza riavviare l'app.
+/// Da chiamare quando l'utente ha appena concesso l'accessibilita.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn retry_key_listener(
+    app: AppHandle,
+    registration: tauri::State<'_, Arc<ShortcutRegistration>>,
+) -> bool {
+    keyboard::retry_modifier_listener(&app, registration.inner().clone());
+    crate::macos::event_tap::is_running()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let launched_from_autostart = std::env::args().any(|arg| arg == "--autostart");
@@ -159,9 +195,20 @@ pub fn run() {
             save_history_entry,
             update_history_favorite,
             delete_history_entry,
-            clear_history_entries
+            clear_history_entries,
+            #[cfg(target_os = "macos")]
+            crate::macos::permissions::get_permissions,
+            #[cfg(target_os = "macos")]
+            crate::macos::permissions::request_accessibility_permission,
+            #[cfg(target_os = "macos")]
+            crate::macos::permissions::open_privacy_settings,
+            #[cfg(target_os = "macos")]
+            retry_key_listener,
+            #[cfg(target_os = "macos")]
+            pin_bubble_window
         ])
         .setup(move |app| {
+            app.manage(shortcut_registration.clone());
             let log_path = init_debug_log(app.handle())?;
             log_debug(format!("debug log path: {}", log_path.display()));
             log_debug("setup started");
@@ -177,6 +224,26 @@ pub fn run() {
             }
             init_history_database(app.handle())?;
             log_debug("history database initialized");
+
+            #[cfg(target_os = "macos")]
+            {
+                use crate::macos::permissions::{self, PermissionState};
+
+                let permissions = permissions::snapshot();
+                log_debug(format!(
+                    "permessi macOS: accessibilita={:?} microfono={:?}",
+                    permissions.accessibility, permissions.microphone
+                ));
+
+                // Senza accessibilita il gesto di dettatura non riceve nulla, e l'utente
+                // non ha modo di capirlo: il dialogo di sistema e l'unico punto in cui
+                // macOS spiega cosa sta chiedendo e chi lo chiede.
+                if permissions.accessibility != PermissionState::Granted && !launched_from_autostart
+                {
+                    log_debug("accessibilita mancante: mostro il dialogo di sistema");
+                    permissions::request_accessibility();
+                }
+            }
 
             let shortcuts = load_shortcuts(app.handle());
             let shortcut_bindings = shortcuts_from_strings(&shortcuts.start, &shortcuts.stop);

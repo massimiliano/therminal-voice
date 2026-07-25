@@ -1,3 +1,7 @@
+import { IS_MAC } from "./platform";
+
+export const DEFAULT_SHORTCUT = IS_MAC ? "Fn" : "Ctrl+Shift+R";
+
 export const WHISPER_MODELS = [
   { id: "whisper-large-v3-turbo" },
   { id: "whisper-large-v3" },
@@ -114,7 +118,9 @@ export const DEFAULTS = {
   audioInputDeviceId: "",
   rewriteEnabled: true,
   rewritePrompt: getDefaultRewritePrompt("it"),
-  startShortcut: "Ctrl+Shift+R",
-  stopShortcut: "Ctrl+Shift+R",
+  // Su Mac il gesto e fn tenuto premuto, intercettato dall'event tap.
+  // Altrove fn non e disponibile e si resta sulla combinazione classica.
+  startShortcut: DEFAULT_SHORTCUT,
+  stopShortcut: DEFAULT_SHORTCUT,
   settingsSections: DEFAULT_SETTINGS_SECTIONS,
 };

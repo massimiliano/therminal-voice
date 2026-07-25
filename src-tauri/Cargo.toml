@@ -30,3 +30,13 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-autostart = "2.5.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Event tap e permessi di sistema: rdev su macOS non regge dentro Tauri, il suo
+# listener vuole la run loop del main thread che Tauri occupa gia.
+core-foundation = "0.10"
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", features = ["CFMachPort", "CFRunLoop"] }
+objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventTypes"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSResponder", "NSView"] }
+objc2-foundation = { version = "0.3", features = ["NSString"] }

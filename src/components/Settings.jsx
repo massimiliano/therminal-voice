@@ -21,6 +21,7 @@ import {
   WHISPER_MODELS,
 } from "../lib/constants";
 import { listAudioInputDevices } from "../lib/audioDevices";
+import { formatShortcut, IS_MAC } from "../lib/platform";
 import {
   ensureBubbleWindow,
   publishBubbleState,
@@ -31,18 +32,26 @@ import { rewrite, transcribe, testGroqConnection } from "../lib/groq";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useStatsStore } from "../stores/statsStore";
 
-const MODIFIER_KEYS = ["Ctrl", "Shift", "Alt", "Win"];
+const MODIFIER_KEYS = IS_MAC
+  ? ["Ctrl", "Shift", "Alt", "Cmd", "Fn"]
+  : ["Ctrl", "Shift", "Alt", "Win"];
 const settingsWindow = getCurrentWindow();
 
 function normalizeShortcutKey(key) {
-  if (key === "Meta" || key === "OS") return "Win";
+  if (key === "Meta" || key === "OS") return IS_MAC ? "Cmd" : "Win";
   if (key === "Control") return "Ctrl";
+  if (key === "Alt" || key === "AltGraph") return "Alt";
   if (key === " ") return "Space";
   if (key.length === 1) return key.toUpperCase();
   return key;
 }
 
 function buildShortcut(keys) {
+  // fn da solo e una scorciatoia valida su Mac: e il gesto di dettatura predefinito.
+  if (keys.length === 1 && keys[0] === "Fn") {
+    return "Fn";
+  }
+
   if (keys.length < 2) {
     return null;
   }
@@ -89,6 +98,11 @@ const PHASE_META = {
     chipClass: "border-vp-warning/50 text-vp-warning",
   },
 };
+
+/// Sotto questa soglia il gesto e stato un tocco, non una dettatura.
+const MIN_RECORDING_MS = 400;
+/// Un webm/opus senza frame audio pesa poche centinaia di byte.
+const MIN_AUDIO_BYTES = 1200;
 
 const ACTIVE_PHASES = new Set(["starting", "recording", "transcribing", "rewriting", "pasting"]);
 const PHASE_WAVE = {
@@ -216,6 +230,164 @@ function Toggle({ checked, onClick, disabled = false }) {
   );
 }
 
+const MAC_GESTURE_PRESETS = [
+  { value: "Fn", labelKey: "settings.gestures.fn" },
+  { value: "Ctrl+Alt", labelKey: "settings.gestures.ctrlAlt" },
+  { value: "Cmd+Alt", labelKey: "settings.gestures.cmdAlt" },
+  { value: "Ctrl+Shift+D", labelKey: "settings.gestures.combo" },
+];
+
+const PERMISSION_TONE = {
+  granted: "text-vp-success",
+  notDetermined: "text-vp-muted",
+  denied: "text-vp-warning",
+};
+
+/// Pannello dei permessi macOS. Senza questo, un permesso negato si manifesta solo
+/// come "premo il tasto e non succede niente", che e il modo peggiore di fallire.
+function MacPermissions() {
+  const { t } = useI18n();
+  const [permissions, setPermissions] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      setPermissions(await invoke("get_permissions"));
+    } catch (error) {
+      logDebug(`Lettura permessi fallita: ${error?.message || String(error)}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+
+    // L'utente concede i permessi in un'altra app: senza polling la schermata resta
+    // indietro e sembra che non sia successo nulla.
+    const timer = window.setInterval(refresh, 2000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const handleGrantAccessibility = useCallback(async () => {
+    setBusy(true);
+
+    try {
+      await invoke("request_accessibility_permission");
+      await invoke("open_privacy_settings", { pane: "accessibility" });
+    } catch (error) {
+      logDebug(`Richiesta accessibilita fallita: ${error?.message || String(error)}`);
+    } finally {
+      setBusy(false);
+      await refresh();
+    }
+  }, [refresh]);
+
+  const handleActivateListener = useCallback(async () => {
+    setBusy(true);
+
+    try {
+      await invoke("retry_key_listener");
+    } catch (error) {
+      logDebug(`Riavvio listener fallito: ${error?.message || String(error)}`);
+    } finally {
+      setBusy(false);
+      await refresh();
+    }
+  }, [refresh]);
+
+  if (!permissions) {
+    return null;
+  }
+
+  const accessibilityGranted = permissions.accessibility === "granted";
+  const listenerReady = accessibilityGranted && permissions.keyListenerRunning;
+
+  return (
+    <div className="vp-card space-y-4 p-4">
+      <p className="text-xs uppercase tracking-[0.24em] text-vp-muted">
+        {t("settings.permissions.title")}
+      </p>
+
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-vp-text">
+              {t("settings.permissions.accessibility")}
+            </p>
+            <p className="mt-1 text-sm leading-6 text-vp-muted">
+              {t("settings.permissions.accessibilityDescription")}
+            </p>
+          </div>
+          <span
+            className={`text-xs uppercase tracking-[0.2em] ${PERMISSION_TONE[permissions.accessibility]}`}
+          >
+            {t(`settings.permissions.states.${permissions.accessibility}`)}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-vp-text">
+              {t("settings.permissions.microphone")}
+            </p>
+            <p className="mt-1 text-sm leading-6 text-vp-muted">
+              {t("settings.permissions.microphoneDescription")}
+            </p>
+          </div>
+          <span
+            className={`text-xs uppercase tracking-[0.2em] ${PERMISSION_TONE[permissions.microphone]}`}
+          >
+            {t(`settings.permissions.states.${permissions.microphone}`)}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {!accessibilityGranted ? (
+          <button
+            type="button"
+            className="vp-btn-primary"
+            disabled={busy}
+            onClick={() => {
+              void handleGrantAccessibility();
+            }}
+          >
+            {t("settings.permissions.openAccessibility")}
+          </button>
+        ) : null}
+        {permissions.microphone !== "granted" ? (
+          <button
+            type="button"
+            className="vp-btn-secondary"
+            onClick={() => {
+              void invoke("open_privacy_settings", { pane: "microphone" });
+            }}
+          >
+            {t("settings.permissions.openMicrophone")}
+          </button>
+        ) : null}
+        {accessibilityGranted && !permissions.keyListenerRunning ? (
+          <button
+            type="button"
+            className="vp-btn-primary"
+            disabled={busy}
+            onClick={() => {
+              void handleActivateListener();
+            }}
+          >
+            {t("settings.permissions.activateListener")}
+          </button>
+        ) : null}
+      </div>
+
+      <p className={`text-sm leading-6 ${listenerReady ? "text-vp-success" : "text-vp-muted"}`}>
+        {listenerReady
+          ? t("settings.permissions.listenerReady")
+          : t("settings.permissions.listenerStopped")}
+      </p>
+    </div>
+  );
+}
+
 function Settings() {
   const { t } = useI18n();
   const settings = useSettingsStore((state) => state);
@@ -261,6 +433,7 @@ function Settings() {
   const recorderActionsRef = useRef({ start, stop });
   const startPendingRef = useRef(false);
   const stopPendingRef = useRef(false);
+  const cancelPendingRef = useRef(false);
   const isWindowsRuntime =
     typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("windows");
 
@@ -346,6 +519,7 @@ function Settings() {
       phase,
       audioLevel,
       recordingMs,
+      message: phase === "error" ? errorMessage : "",
     };
 
     if (bubbleEmitTimerRef.current) {
@@ -358,7 +532,7 @@ function Settings() {
         logDebug(`Bubble publish failed: ${error?.message || String(error)}`);
       });
     }, phase === "recording" ? 40 : 0);
-  }, [audioLevel, phase, recordingMs]);
+  }, [audioLevel, errorMessage, phase, recordingMs]);
 
   useEffect(() => {
     settingsRef.current = {
@@ -432,6 +606,17 @@ function Settings() {
 
       const audioBlob = await recorderActionsRef.current.stop();
       logDebug(`Settings audio blob ready size=${audioBlob.size}`);
+
+      // Un tocco al gesto invece di una tenuta produce un webm senza frame audio, e
+      // l'API risponde "could not process file". Meglio dirlo qui, con parole utili,
+      // che far viaggiare un file inutile e mostrare l'errore del server.
+      if (recordingDurationMs < MIN_RECORDING_MS || audioBlob.size < MIN_AUDIO_BYTES) {
+        logDebug(
+          `Settings registrazione troppo breve: durata=${recordingDurationMs}ms size=${audioBlob.size}`,
+        );
+        throw new Error(t("errors.recordingTooShort"));
+      }
+
       const currentSettings = settingsRef.current;
 
       if (!currentSettings.apiKey.trim()) {
@@ -516,6 +701,7 @@ function Settings() {
 
     startPendingRef.current = true;
     stopPendingRef.current = false;
+    cancelPendingRef.current = false;
     setPhase("starting");
     setErrorMessage("");
     setLastPipelineMessage("");
@@ -528,7 +714,15 @@ function Settings() {
       setPhase("recording");
       logDebug("Settings frontend recording phase entered");
 
-      if (stopPendingRef.current) {
+      // L'annullamento ha la precedenza: se e arrivato mentre partivamo, quell'audio
+      // non va trascritto anche se nel frattempo e arrivato pure uno stop.
+      if (cancelPendingRef.current) {
+        cancelPendingRef.current = false;
+        stopPendingRef.current = false;
+        startPendingRef.current = false;
+        logDebug("Settings: annullamento in coda applicato dopo l'avvio");
+        await handleRecordingCancelRef.current();
+      } else if (stopPendingRef.current) {
         stopPendingRef.current = false;
         logDebug("Settings stop arrived early, handling pending stop");
         await handleRecordingStop();
@@ -540,6 +734,41 @@ function Settings() {
       startPendingRef.current = false;
     }
   }, [handleRecordingStop, isRecording, showError, t]);
+
+  // fn premuto come parte di fn+F1 o fn+backspace non e una dettatura: si butta
+  // l'audio, si ripristina la clipboard e non si chiama nessuna API.
+  const handleRecordingCancel = useCallback(async () => {
+    if (startPendingRef.current) {
+      cancelPendingRef.current = true;
+      logDebug("Annullamento in coda: l'avvio e ancora in corso");
+      return;
+    }
+
+    if (phaseRef.current !== "recording") {
+      return;
+    }
+
+    logDebug("Registrazione annullata da combinazione di tasti");
+
+    try {
+      await recorderActionsRef.current.stop();
+    } catch (error) {
+      logDebug(`Stop del recorder in annullamento fallito: ${error?.message || String(error)}`);
+    }
+
+    await invoke("restore_clipboard").catch(() => null);
+    recordingStartedAtRef.current = null;
+    setRecordingMs(0);
+    setPhase("idle");
+  }, []);
+
+  // handleRecordingStart deve poter annullare senza dipendere da handleRecordingCancel,
+  // che a sua volta verrebbe ricreato a ogni cambio di fase.
+  const handleRecordingCancelRef = useRef(handleRecordingCancel);
+
+  useEffect(() => {
+    handleRecordingCancelRef.current = handleRecordingCancel;
+  }, [handleRecordingCancel]);
 
   const requestRecordingStop = useCallback(async () => {
     if (startPendingRef.current) {
@@ -605,6 +834,16 @@ function Settings() {
         await requestRecordingStop();
       });
       addCleanup(unlistenStop);
+
+      const unlistenCancel = await listen("recording-cancel", async () => {
+        if (disposed) {
+          return;
+        }
+
+        logDebug("Settings recording-cancel event received");
+        await handleRecordingCancel();
+      });
+      addCleanup(unlistenCancel);
     };
 
     bindListeners().catch((error) => {
@@ -615,7 +854,7 @@ function Settings() {
       disposed = true;
       cleanupFns.forEach((cleanup) => cleanup());
     };
-  }, [handleRecordingStart, requestRecordingStop]);
+  }, [handleRecordingCancel, handleRecordingStart, requestRecordingStop]);
 
   useEffect(() => {
     let active = true;
@@ -651,7 +890,10 @@ function Settings() {
   useEffect(() => {
     let active = true;
 
-    if (!isWindowsRuntime) {
+    // Il plugin autostart supporta anche macOS con un LaunchAgent, gia configurato
+    // in lib.rs: l'unico motivo per cui la sezione era nascosta era il controllo
+    // sullo userAgent.
+    if (!isWindowsRuntime && !IS_MAC) {
       setStartupLoading(false);
       setStartupError("");
       return undefined;
@@ -754,7 +996,7 @@ function Settings() {
     };
   }, [setStartShortcut, setStopShortcut, shortcutCaptureTarget]);
 
-  const toggleStartupOnWindows = useCallback(async () => {
+  const toggleStartupOnLogin = useCallback(async () => {
     if (startupLoading) {
       return;
     }
@@ -776,6 +1018,15 @@ function Settings() {
       setStartupLoading(false);
     }
   }, [startupEnabled, startupLoading, t]);
+
+  // Un preset imposta avvio e stop allo stesso gesto: e la modalita "tieni premuto".
+  const applyGesturePreset = useCallback(
+    async (shortcut) => {
+      await setStartShortcut(shortcut);
+      await setStopShortcut(shortcut);
+    },
+    [setStartShortcut, setStopShortcut],
+  );
 
   const handleBubblePositionReset = useCallback(async () => {
     if (bubbleResetLoading) {
@@ -825,8 +1076,8 @@ function Settings() {
   const startupStatusLabel = startupLoading
     ? t("common.loadingEllipsis")
     : startupEnabled
-      ? t("settings.statuses.startupOnWindowsEnabled")
-      : t("settings.statuses.startupOnWindowsDisabled");
+      ? t("settings.statuses.startupOnLoginEnabled")
+      : t("settings.statuses.startupOnLoginDisabled");
 
   return (
     <div className="vp-shell min-h-screen overflow-y-auto px-4 py-4 text-vp-text sm:px-6 lg:px-8">
@@ -901,6 +1152,43 @@ function Settings() {
           onToggle={() => toggleSettingsSection("shortcut")}
         >
           <div className="space-y-4">
+            {IS_MAC ? (
+              <div className="vp-card space-y-3 p-4">
+                <p className="text-xs uppercase tracking-[0.24em] text-vp-muted">
+                  {t("settings.labels.gesturePresets")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {MAC_GESTURE_PRESETS.map((preset) => {
+                    const isActive =
+                      settings.startShortcut === preset.value &&
+                      settings.stopShortcut === preset.value;
+
+                    return (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        onClick={() => {
+                          void applyGesturePreset(preset.value);
+                        }}
+                        className={`rounded-[18px] border px-4 py-3 text-left transition duration-200 ${
+                          isActive
+                            ? "border-vp-accent/70 bg-vp-accent/10 text-vp-text"
+                            : "border-vp-border/80 bg-vp-bg/60 text-vp-muted hover:border-vp-accent/40 hover:text-vp-text"
+                        }`}
+                      >
+                        <span className="block font-mono text-base text-vp-text">
+                          {formatShortcut(preset.value)}
+                        </span>
+                        <span className="mt-1 block text-xs">{t(preset.labelKey)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-sm leading-6 text-vp-muted">
+                  {t("settings.statuses.gesturePresetsHint")}
+                </p>
+              </div>
+            ) : null}
             <div className={settingsGridClass}>
               <div className="vp-card space-y-4 p-4 xl:col-span-6">
                 <div className="space-y-2">
@@ -908,7 +1196,7 @@ function Settings() {
                     {t("settings.labels.startShortcut")}
                   </p>
                   <div className="rounded-[18px] border border-vp-border/80 bg-vp-bg/80 px-4 py-3 font-mono text-sm text-vp-text">
-                    {settings.startShortcut}
+                    {formatShortcut(settings.startShortcut)}
                   </div>
                 </div>
                 <button
@@ -935,7 +1223,7 @@ function Settings() {
                     {t("settings.labels.stopShortcut")}
                   </p>
                   <div className="rounded-[18px] border border-vp-border/80 bg-vp-bg/80 px-4 py-3 font-mono text-sm text-vp-text">
-                    {settings.stopShortcut}
+                    {formatShortcut(settings.stopShortcut)}
                   </div>
                 </div>
                 <button
@@ -962,14 +1250,15 @@ function Settings() {
                 : t("settings.statuses.shortcutSplitMode")}
             </p>
             <p className="text-sm leading-7 text-vp-muted">{t("settings.statuses.supportsShortcut")}</p>
-            {isWindowsRuntime ? (
+            {IS_MAC ? <MacPermissions /> : null}
+            {IS_MAC || isWindowsRuntime ? (
               <div className="vp-card flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <p className="text-sm font-semibold text-vp-text">
-                    {t("settings.labels.startupOnWindows")}
+                    {t("settings.labels.startupOnLogin")}
                   </p>
                   <p className="mt-1 text-sm leading-6 text-vp-muted">
-                    {t("settings.labels.startupOnWindowsDescription")}
+                    {t("settings.labels.startupOnLoginDescription")}
                   </p>
                   <p className={`mt-3 text-xs uppercase tracking-[0.2em] ${startupError ? "text-vp-warning" : "text-vp-muted"}`}>
                     {startupError || startupStatusLabel}
@@ -978,7 +1267,7 @@ function Settings() {
                 <Toggle
                   checked={startupEnabled}
                   onClick={() => {
-                    void toggleStartupOnWindows();
+                    void toggleStartupOnLogin();
                   }}
                   disabled={startupLoading}
                 />

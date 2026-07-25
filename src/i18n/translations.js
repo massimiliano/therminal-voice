@@ -38,6 +38,7 @@ export const translations = {
       processingFailed: "Elaborazione non riuscita.",
       microphonePermissionDenied: "Permesso microfono negato.",
       recordingFailed: "Registrazione non riuscita",
+      recordingTooShort: "Troppo breve. Tieni premuto il gesto mentre parli, poi rilascia.",
       unableLoadHistory: "Impossibile caricare la cronologia.",
       unableLoadMicrophones: "Impossibile caricare i microfoni.",
       noTranscriptionCaptured: "Nessuna trascrizione acquisita.",
@@ -68,6 +69,31 @@ export const translations = {
       shortcuts: "`Invio` conferma. `Esc` annulla.",
     },
     settings: {
+      gestures: {
+        fn: "Il tasto fn, a portata di pollice",
+        ctrlAlt: "Due modificatori, mano sinistra",
+        cmdAlt: "Due modificatori, vicino alla barra spaziatrice",
+        combo: "Combinazione classica con un tasto",
+      },
+      permissions: {
+        title: "Permessi di sistema",
+        accessibility: "Accessibilità",
+        accessibilityDescription:
+          "Serve per leggere il gesto di dettatura e per incollare il testo nell'app attiva.",
+        microphone: "Microfono",
+        microphoneDescription: "Serve per registrare quello che detti.",
+        states: {
+          granted: "Concesso",
+          denied: "Da concedere",
+          notDetermined: "Non ancora richiesto",
+        },
+        openAccessibility: "Apri Accessibilità",
+        openMicrophone: "Apri Microfono",
+        activateListener: "Attiva il gesto",
+        listenerReady: "Il gesto di dettatura è attivo.",
+        listenerStopped:
+          "Il gesto di dettatura non è attivo. Concedi l'accessibilità, poi attivalo qui senza riavviare l'app.",
+      },
       heroEyebrow: "Therminal Voice Control Center",
       heroTitle: "Nuova grafica, ora anche bilingue.",
       heroDescription:
@@ -116,13 +142,14 @@ export const translations = {
         interfaceLanguage: "Lingua interfaccia",
         bubblePosition: "Posizione bubble",
         bubblePositionDescription:
-          "Riporta la bubble in basso al centro, sopra la barra di Windows, se finisce fuori schermo o in una posizione scomoda.",
+          "Riporta la pill in basso al centro se finisce fuori schermo o in una posizione scomoda.",
         microphone: "Microfono",
         startShortcut: "Scorciatoia avvio",
         stopShortcut: "Scorciatoia stop",
-        startupOnWindows: "Startup on Windows",
-        startupOnWindowsDescription:
-          "Avvia automaticamente Therminal Voice quando accedi a Windows.",
+        gesturePresets: "Gesto di dettatura",
+        startupOnLogin: "Apri all'accesso",
+        startupOnLoginDescription:
+          "Avvia Therminal Voice quando accedi al computer.",
         rewriteModel: "Modello rewrite",
         rewriteTemplate: "Template rewrite",
         rewriteTemplateHint:
@@ -153,8 +180,10 @@ export const translations = {
         currentMicrophone: "Attuale: {{label}}",
         supportsShortcut:
           "",
-        startupOnWindowsEnabled: "Avvio automatico attivo",
-        startupOnWindowsDisabled: "Avvio automatico disattivato",
+        gesturePresetsHint:
+          "Tieni premuto il gesto e parla, rilascia per trascrivere. Se premi un altro tasto mentre lo tieni, la dettatura viene annullata.",
+        startupOnLoginEnabled: "Avvio automatico attivo",
+        startupOnLoginDisabled: "Avvio automatico disattivato",
         bubblePositionReset: "Bubble riposizionata",
         bubblePositionResetFailed: "Reset posizione bubble non riuscito",
         shortcutHoldMode:
@@ -312,6 +341,7 @@ export const translations = {
       processingFailed: "Processing failed.",
       microphonePermissionDenied: "Microphone permission denied.",
       recordingFailed: "Recording failed",
+      recordingTooShort: "Too short. Hold the gesture while you speak, then release.",
       unableLoadHistory: "Unable to load history.",
       unableLoadMicrophones: "Unable to load microphones.",
       noTranscriptionCaptured: "No transcription captured.",
@@ -342,6 +372,31 @@ export const translations = {
       shortcuts: "`Enter` confirms. `Esc` cancels.",
     },
     settings: {
+      gestures: {
+        fn: "The fn key, right under your thumb",
+        ctrlAlt: "Two modifiers, left hand",
+        cmdAlt: "Two modifiers, next to the space bar",
+        combo: "Classic combination with a letter key",
+      },
+      permissions: {
+        title: "System permissions",
+        accessibility: "Accessibility",
+        accessibilityDescription:
+          "Needed to read the dictation gesture and to paste text into the active app.",
+        microphone: "Microphone",
+        microphoneDescription: "Needed to record what you dictate.",
+        states: {
+          granted: "Granted",
+          denied: "Not granted",
+          notDetermined: "Not requested yet",
+        },
+        openAccessibility: "Open Accessibility",
+        openMicrophone: "Open Microphone",
+        activateListener: "Turn on the gesture",
+        listenerReady: "The dictation gesture is active.",
+        listenerStopped:
+          "The dictation gesture is off. Grant accessibility, then turn it on here without restarting the app.",
+      },
       heroEyebrow: "Therminal Voice Control Center",
       heroTitle: "Refreshed interface, now bilingual.",
       heroDescription:
@@ -390,13 +445,13 @@ export const translations = {
         interfaceLanguage: "Interface language",
         bubblePosition: "Bubble position",
         bubblePositionDescription:
-          "Move the bubble back to bottom center, above the Windows taskbar, if it ends up off-screen or in an awkward place.",
+          "Move the pill back to bottom center if it ends up off-screen or in an awkward place.",
         microphone: "Microphone",
         startShortcut: "Start shortcut",
         stopShortcut: "Stop shortcut",
-        startupOnWindows: "Startup on Windows",
-        startupOnWindowsDescription:
-          "Launch Therminal Voice automatically when you sign in to Windows.",
+        startupOnLogin: "Open at login",
+        startupOnLoginDescription:
+          "Launch Therminal Voice when you sign in to your computer.",
         rewriteModel: "Rewrite model",
         rewriteTemplate: "Rewrite template",
         rewriteTemplateHint:
@@ -426,8 +481,8 @@ export const translations = {
         connectionSuccessful: "Connection successful.",
         currentMicrophone: "Current: {{label}}",
         supportsShortcut: "",
-        startupOnWindowsEnabled: "Startup enabled",
-        startupOnWindowsDisabled: "Startup disabled",
+        startupOnLoginEnabled: "Startup enabled",
+        startupOnLoginDisabled: "Startup disabled",
         bubblePositionReset: "Bubble repositioned",
         bubblePositionResetFailed: "Bubble position reset failed",
         shortcutHoldMode:

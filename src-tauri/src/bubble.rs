@@ -15,6 +15,10 @@ pub struct BubbleState {
     pub phase: String,
     pub audio_level: f64,
     pub recording_ms: i64,
+    /// Testo mostrato dentro la pill in caso di errore: una frase leggibile vale piu
+    /// di un'icona rossa che non dice cosa e andato storto.
+    #[serde(default)]
+    pub message: String,
 }
 
 impl Default for BubbleState {
@@ -23,6 +27,7 @@ impl Default for BubbleState {
             phase: "idle".to_string(),
             audio_level: 0.0,
             recording_ms: 0,
+            message: String::new(),
         }
     }
 }
@@ -38,6 +43,7 @@ fn normalize_bubble_state(payload: BubbleState) -> BubbleState {
         phase,
         audio_level: payload.audio_level.clamp(0.0, 1.0),
         recording_ms: payload.recording_ms.max(0),
+        message: payload.message.trim().chars().take(80).collect(),
     }
 }
 

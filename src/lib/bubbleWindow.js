@@ -18,6 +18,8 @@ import { deleteSetting, readSetting } from "./settingsStorage";
 
 let bubbleWindowPromise;
 
+const BUBBLE_BOTTOM_MARGIN = 18;
+
 async function resolveDefaultBubblePosition() {
   const monitor = (await currentMonitor()) || (await primaryMonitor());
   const compactSize = getBubbleWindowSize("idle");
@@ -26,12 +28,51 @@ async function resolveDefaultBubblePosition() {
     return { x: 24, y: 24 };
   }
 
+  // workArea arriva in pixel fisici, mentre le opzioni x/y della finestra sono in punti
+  // logici. Su uno schermo Retina a scala 2 la differenza manda la pill fuori dallo
+  // schermo, che e esattamente il modo in cui il problema si presenta: la finestra
+  // esiste, cambia stato, e non la vede nessuno.
+  const scale = monitor.scaleFactor || 1;
+  const areaX = monitor.workArea.position.x / scale;
+  const areaY = monitor.workArea.position.y / scale;
+  const areaWidth = monitor.workArea.size.width / scale;
+  const areaHeight = monitor.workArea.size.height / scale;
+
   return {
-    x: Math.round(
-      monitor.workArea.position.x + (monitor.workArea.size.width - compactSize.width) / 2,
-    ),
-    y: Math.round(monitor.workArea.position.y + monitor.workArea.size.height - compactSize.height - 18),
+    x: Math.round(areaX + (areaWidth - compactSize.width) / 2),
+    y: Math.round(areaY + areaHeight - compactSize.height - BUBBLE_BOTTOM_MARGIN),
   };
+}
+
+/// Scarta una posizione salvata che cadrebbe fuori dallo schermo: succede cambiando
+/// monitor, e succedeva con le posizioni scritte prima della correzione sulla scala.
+/// Una pill invisibile e indistinguibile da un'app rotta.
+async function resolveVisiblePosition(position) {
+  if (!position) {
+    return null;
+  }
+
+  const monitor = (await currentMonitor()) || (await primaryMonitor());
+
+  if (!monitor) {
+    return position;
+  }
+
+  const scale = monitor.scaleFactor || 1;
+  const size = getBubbleWindowSize("idle");
+  const areaX = monitor.workArea.position.x / scale;
+  const areaY = monitor.workArea.position.y / scale;
+  const areaWidth = monitor.workArea.size.width / scale;
+  const areaHeight = monitor.workArea.size.height / scale;
+
+  // Ne basta un angolo dentro l'area utile perche resti afferrabile con il mouse.
+  const isVisible =
+    position.x + size.width > areaX &&
+    position.x < areaX + areaWidth &&
+    position.y + size.height > areaY &&
+    position.y < areaY + areaHeight;
+
+  return isVisible ? position : null;
 }
 
 async function createBubbleWindow() {
@@ -41,7 +82,9 @@ async function createBubbleWindow() {
     return existing;
   }
 
-  const storedPosition = normalizeBubblePosition(await readSetting(BUBBLE_POSITION_KEY));
+  const storedPosition = await resolveVisiblePosition(
+    normalizeBubblePosition(await readSetting(BUBBLE_POSITION_KEY)),
+  );
   const initialPosition = storedPosition || (await resolveDefaultBubblePosition());
   const initialSize = getBubbleWindowSize("idle");
 
@@ -63,7 +106,9 @@ async function createBubbleWindow() {
       skipTaskbar: true,
       shadow: false,
       focus: false,
-      visible: true,
+      // Nasce invisibile: la prima apparizione deve coincidere con l'inizio della
+      // dettatura, non con l'avvio dell'app.
+      visible: false,
       preventOverflow: { width: 16, height: 16 },
     });
 
@@ -102,7 +147,17 @@ export async function resetBubbleWindowPosition() {
 }
 
 export async function publishBubbleState(nextState) {
-  await ensureBubbleWindow();
+  const bubbleWindow = await ensureBubbleWindow();
+
+  // A riposo la pill non deve esserci. Tenerla sempre a schermo la rende un ingombro
+  // che si impara a ignorare, e quando poi serve davvero non la si nota piu.
+  const shouldBeVisible = isBubbleBusyPhase(nextState?.phase);
+
+  if (shouldBeVisible) {
+    await bubbleWindow.show().catch(() => null);
+  } else {
+    await bubbleWindow.hide().catch(() => null);
+  }
 
   await invoke("set_bubble_state", {
     payload: {
@@ -116,6 +171,7 @@ export async function publishBubbleState(nextState) {
         typeof nextState?.recordingMs === "number"
           ? Math.max(0, Math.round(nextState.recordingMs))
           : DEFAULT_BUBBLE_STATE.recordingMs,
+      message: typeof nextState?.message === "string" ? nextState.message : "",
     },
   });
 }

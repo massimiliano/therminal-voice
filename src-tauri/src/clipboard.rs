@@ -69,6 +69,14 @@ pub fn restore_clipboard() -> Result<(), String> {
 
 #[tauri::command]
 pub fn set_and_paste(text: String) -> Result<(), String> {
+    // Su macOS si prova prima la scrittura diretta nel campo a fuoco: non tocca gli
+    // appunti dell'utente e non dipende da una simulazione di tasti. Dove non e
+    // possibile, si torna all'incolla classico senza che l'utente se ne accorga.
+    #[cfg(target_os = "macos")]
+    if crate::macos::text_insert::insert_into_focused_element(&text) {
+        return Ok(());
+    }
+
     with_clipboard(|clipboard| {
         clipboard
             .set_text(text.clone())

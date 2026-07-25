@@ -1,0 +1,47 @@
+//! Livello e comportamento della finestra della pill su macOS.
+//!
+//! `alwaysOnTop` di Tauri alza la finestra sopra le finestre normali, ma non basta:
+//! resta sotto i pannelli di sistema e sparisce quando l'utente passa a un'app a
+//! schermo intero, che e proprio il momento in cui una dettatura serve di piu.
+
+use objc2::rc::Retained;
+use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+use tauri::{Runtime, WebviewWindow};
+
+use crate::logger::log_debug;
+
+/// Sopra i pannelli fluttuanti e le finestre di sistema ordinarie, sotto gli allarmi.
+/// Corrisponde a NSStatusWindowLevel.
+const STATUS_WINDOW_LEVEL: isize = 25;
+
+/// Fa stare la finestra sopra ogni cosa, in tutti gli spazi e anche sopra le app
+/// a schermo intero, senza mai rubare il fuoco all'app in cui si sta scrivendo.
+pub fn pin_above_everything<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+    let ns_window = window.ns_window().map_err(|error| error.to_string())?;
+
+    if ns_window.is_null() {
+        return Err("finestra nativa non disponibile".into());
+    }
+
+    // La finestra e viva per tutta la durata dell'app: prendiamo un riferimento
+    // senza trasferirne la proprieta.
+    let ns_window: Retained<NSWindow> =
+        unsafe { Retained::retain(ns_window as *mut NSWindow) }.ok_or("finestra nativa nulla")?;
+
+    ns_window.setLevel(STATUS_WINDOW_LEVEL);
+
+    // CanJoinAllSpaces: la pill segue l'utente fra le scrivanie.
+    // FullScreenAuxiliary: resta visibile sopra le app a schermo intero.
+    // Stationary: non scivola via durante l'animazione di cambio spazio.
+    ns_window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::Stationary,
+    );
+
+    // Senza questo la pill comparirebbe nel commutatore di finestre.
+    ns_window.setHidesOnDeactivate(false);
+
+    log_debug("pill fissata sopra tutte le finestre e gli spazi");
+    Ok(())
+}
