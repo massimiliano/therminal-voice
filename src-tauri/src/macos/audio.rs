@@ -24,6 +24,9 @@ const TARGET_SAMPLE_RATE: u32 = 16_000;
 const MAX_RECORDING_SECONDS: usize = 300;
 /// Riconosciuto dal frontend per mostrare un messaggio comprensibile invece dell'errore grezzo.
 pub const SILENCE_ERROR: &str = "SILENCE";
+/// Chiudere una registrazione che non c'e non e un guasto: capita quando si ripulisce
+/// uno stato rimasto appeso.
+pub const NO_RECORDING_ERROR: &str = "NO_RECORDING";
 
 struct Recorder {
     samples: Vec<f32>,
@@ -72,9 +75,16 @@ fn block_level(samples: &[f32]) -> f32 {
 }
 
 pub fn start_capture() -> Result<(), String> {
-    if IS_RECORDING.swap(true, Ordering::SeqCst) {
-        return Ok(());
+    // Se risulta gia in corso, la registrazione precedente non e stata chiusa come
+    // doveva: puo succedere se un annullamento si incrocia con l'avvio. Restare
+    // fermi qui bloccherebbe la dettatura per sempre, e l'utente vedrebbe solo un
+    // gesto che ha smesso di funzionare. Meglio chiudere quella vecchia e ripartire.
+    if IS_RECORDING.load(Ordering::SeqCst) {
+        log_debug("cattura gia in corso all'avvio: chiudo la precedente e riparto");
+        let _ = stop_capture();
     }
+
+    IS_RECORDING.store(true, Ordering::SeqCst);
 
     // Senza permesso lo stream si apre lo stesso e consegna solo zeri: la dettatura
     // sembrerebbe funzionare e produrrebbe silenzio. Il dialogo va chiesto qui, al
@@ -310,7 +320,7 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
         .lock()
         .map_err(|_| "lock del registratore compromesso".to_string())?
         .take()
-        .ok_or_else(|| "Nessuna registrazione in corso.".to_string())?;
+        .ok_or_else(|| NO_RECORDING_ERROR.to_string())?;
 
     let mono = downmix_to_mono(&recorder.samples, recorder.source_channels);
     let resampled = resample_to_target(&mono, recorder.source_sample_rate);

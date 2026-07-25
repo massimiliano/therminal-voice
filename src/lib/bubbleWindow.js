@@ -19,9 +19,14 @@ import { IS_MAC } from "./platform";
 import { deleteSetting, readSetting } from "./settingsStorage";
 
 let bubbleWindowPromise;
-// Evita di ordinare la finestra a ogni aggiornamento del livello audio:
-// durante la dettatura publishBubbleState viene chiamata decine di volte al secondo.
-let visibilityRef = false;
+/// Ultima fase per cui la visibilita e stata aggiornata.
+///
+/// Tenere memoria della *fase* e non della visibilita e voluto: durante la dettatura
+/// publishBubbleState viene chiamata decine di volte al secondo per il livello audio,
+/// e non ha senso riordinare la finestra ogni volta. Ricordare invece se la pill sia
+/// gia visibile porta a un guasto silenzioso, perche basta un errore a meta ciclo
+/// perche quel valore resti disallineato dalla realta e la pill non compaia mai piu.
+let lastPublishedPhase = null;
 
 const BUBBLE_BOTTOM_MARGIN = 18;
 
@@ -156,10 +161,11 @@ export async function publishBubbleState(nextState) {
 
   // A riposo la pill non deve esserci. Tenerla sempre a schermo la rende un ingombro
   // che si impara a ignorare, e quando poi serve davvero non la si nota piu.
-  const shouldBeVisible = isBubbleBusyPhase(nextState?.phase);
+  const phase = nextState?.phase ?? "idle";
+  const shouldBeVisible = isBubbleBusyPhase(phase);
 
-  if (visibilityRef !== shouldBeVisible) {
-    visibilityRef = shouldBeVisible;
+  if (phase !== lastPublishedPhase) {
+    lastPublishedPhase = phase;
 
     try {
       if (IS_MAC) {
@@ -173,6 +179,8 @@ export async function publishBubbleState(nextState) {
         await bubbleWindow.hide();
       }
     } catch (error) {
+      // Il prossimo cambio di fase riprovera: non resta uno stato bloccato.
+      lastPublishedPhase = null;
       logDebug(
         `Pill ${shouldBeVisible ? "show" : "hide"} fallito: ${error?.message || String(error)}`,
       );

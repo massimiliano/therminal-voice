@@ -568,8 +568,25 @@ function Settings() {
       recordingMs,
       message: phase === "error" ? errorMessage : "",
     };
+  }, [audioLevel, errorMessage, phase, recordingMs]);
 
-    if (bubbleEmitTimerRef.current) {
+  // La fase decide se la pill debba comparire o sparire: va pubblicata subito e
+  // sempre. Mescolarla con gli aggiornamenti del livello audio la esponeva al loro
+  // throttling, e bastava che un cambio venisse assorbito perche la pill smettesse
+  // di mostrarsi per tutte le dettature successive.
+  useEffect(() => {
+    window.clearTimeout(bubbleEmitTimerRef.current);
+    bubbleEmitTimerRef.current = null;
+
+    publishBubbleState(bubbleStateRef.current).catch((error) => {
+      logDebug(`Bubble publish failed: ${error?.message || String(error)}`);
+    });
+  }, [errorMessage, phase]);
+
+  // Il livello audio invece cambia a ogni frame: qui il throttling serve, e perdere
+  // un aggiornamento significa solo una barra ferma per quaranta millesimi.
+  useEffect(() => {
+    if (phase !== "recording" || bubbleEmitTimerRef.current) {
       return;
     }
 
@@ -578,8 +595,8 @@ function Settings() {
       publishBubbleState(bubbleStateRef.current).catch((error) => {
         logDebug(`Bubble publish failed: ${error?.message || String(error)}`);
       });
-    }, phase === "recording" ? 40 : 0);
-  }, [audioLevel, errorMessage, phase, recordingMs]);
+    }, 40);
+  }, [audioLevel, phase, recordingMs]);
 
   useEffect(() => {
     settingsRef.current = {
@@ -767,8 +784,14 @@ function Settings() {
   }, [settings.uiLanguage, showError, t]);
 
   const handleRecordingStart = useCallback(async () => {
-    if (ACTIVE_PHASES.has(phaseRef.current) || startPendingRef.current || isRecording) {
-      logDebug("Settings recording start ignored because workflow is already active");
+    // La condizione guarda solo la fase e l'avvio in corso. Includere anche lo stato
+    // interno del registratore sembrava piu prudente ed era il contrario: bastava che
+    // quel valore restasse indietro una volta perche ogni dettatura successiva venisse
+    // rifiutata, senza che nulla lo dicesse all'utente.
+    if (ACTIVE_PHASES.has(phaseRef.current) || startPendingRef.current) {
+      logDebug(
+        `Settings recording start ignored because workflow is already active (fase ${phaseRef.current})`,
+      );
       return;
     }
 
@@ -817,12 +840,11 @@ function Settings() {
       return;
     }
 
-    if (phaseRef.current !== "recording") {
-      return;
-    }
+    logDebug(`Registrazione annullata da combinazione di tasti (fase ${phaseRef.current})`);
 
-    logDebug("Registrazione annullata da combinazione di tasti");
-
+    // Il registratore va fermato comunque, anche se la fase non e ancora "recording":
+    // uscire di qui lasciandolo acceso lo bloccherebbe per tutte le dettature
+    // successive, ed e un guasto che non da alcun segnale.
     try {
       await recorderActionsRef.current.stop();
     } catch (error) {
@@ -838,11 +860,16 @@ function Settings() {
   // handleRecordingStart deve poter annullare senza dipendere da handleRecordingCancel,
   // che a sua volta verrebbe ricreato a ogni cambio di fase.
   const handleRecordingCancelRef = useRef(handleRecordingCancel);
+  const handleRecordingStartRef = useRef(() => Promise.resolve());
   const requestRecordingStopRef = useRef(() => Promise.resolve());
 
   useEffect(() => {
     handleRecordingCancelRef.current = handleRecordingCancel;
   }, [handleRecordingCancel]);
+
+  useEffect(() => {
+    handleRecordingStartRef.current = handleRecordingStart;
+  }, [handleRecordingStart]);
 
   const requestRecordingStop = useCallback(async () => {
     if (startPendingRef.current) {
@@ -888,7 +915,7 @@ function Settings() {
         }
 
         logDebug("Settings recording-start event received");
-        await handleRecordingStart();
+        await handleRecordingStartRef.current();
       });
       addCleanup(unlistenStart);
 
@@ -909,7 +936,7 @@ function Settings() {
           return;
         }
 
-        await requestRecordingStop();
+        await requestRecordingStopRef.current();
       });
       addCleanup(unlistenStop);
 
@@ -919,7 +946,7 @@ function Settings() {
         }
 
         logDebug("Settings recording-cancel event received");
-        await handleRecordingCancel();
+        await handleRecordingCancelRef.current();
       });
       addCleanup(unlistenCancel);
     };
@@ -932,7 +959,11 @@ function Settings() {
       disposed = true;
       cleanupFns.forEach((cleanup) => cleanup());
     };
-  }, [handleRecordingCancel, handleRecordingStart, requestRecordingStop]);
+    // Nessuna dipendenza: i listener vengono registrati una volta sola e leggono
+    // le callback aggiornate dai ref. Legarli alle funzioni significherebbe
+    // sganciarli e riagganciarli a ogni cambio di fase, cioe proprio mentre la
+    // dettatura e in corso, con il rischio di perdere il rilascio del tasto.
+  }, []);
 
   useEffect(() => {
     let active = true;
