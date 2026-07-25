@@ -150,7 +150,22 @@ Serve a rendere l'app avviabile su Mac, senza ancora renderla buona.
 
 Sul default di riscrittura la scelta è cambiata rispetto alla prima stesura, dopo il confronto qualitativo in appendice: **`qwen/qwen3.6-27b` con `reasoning_effort: "none"`**. Aggiunta anche una pulizia difensiva in `groq.js` che scarta il monologo `<think>` se un modello a reasoning lo lascia nella risposta, così quel testo non finisce mai incollato.
 
-### M1 · Il gesto (2-3 giorni)
+### M1 · Il gesto ✅ implementato, in attesa di un permesso
+
+**Cosa serve saperlo prima**: su macOS un gesto di dettatura ha bisogno di **due** autorizzazioni distinte, e nessun messaggio d'errore lo dice.
+
+- **Monitoraggio input** (`kTCCServiceListenEvent`): fa arrivare i tasti. Senza, `CGEventTapCreate` **riesce comunque** e restituisce un tap valido che non ricevera mai un evento. È il modo peggiore di fallire: l'app crede di funzionare.
+- **Accessibilita** (`kTCCServiceAccessibility`): permette di scrivere il testo nell'app attiva.
+
+Verificato sul posto: con accessibilita concessa e monitoraggio input negato, il tap si crea, il log dice "avviato", e gli eventi ricevuti restano zero.
+
+**Un secondo ostacolo pratico**: con la firma ad-hoc che Tauri applica di default, ogni ricompilazione cambia l'identita dell'app e azzera i permessi concessi, quindi diventa impossibile provare due build di seguito. Risolto con un certificato di sviluppo locale (`Therminal Voice Dev`, creato nel portachiavi e dichiarato in `signingIdentity`): da li in poi il permesso sopravvive ai rebuild, verificato.
+
+Implementato: event tap su thread dedicato con la sua run loop, riconoscimento di fn e delle combinazioni di soli modificatori, annullamento del gesto quando si preme un altro tasto, riattivazione automatica del tap quando il sistema lo sospende, pannello permessi con stato reale delle tre autorizzazioni e scorciatoia al pannello di sistema giusto, riavvio del listener senza riavviare l'app.
+
+**Lezione sul callback**: il tap veniva sospeso dal sistema ogni pochi secondi finche il callback scriveva sul log a ogni evento. Dentro un event tap ogni operazione lenta si paga a ogni tasto premuto, e macOS stacca i tap che non stanno al passo.
+
+### M1 (piano originale)
 
 È la fase che decide se l'app diventa un'abitudine.
 
@@ -163,7 +178,15 @@ Sul default di riscrittura la scelta è cambiata rispetto alla prima stesura, do
 
 Criterio di accettazione: tengo premuto Fn in Mail, parlo, rilascio, il testo compare al cursore. Nessun permesso concesso a mano dal terminale.
 
-### M2 · Latenza (3-4 giorni)
+### M2 · Latenza (in corso)
+
+Già fatto e misurato: **inserimento diretto via API di Accessibilita** con ricaduta automatica sull'incolla simulato dove il campo non accetta scrittura, e **registrazione a 48 kbps mono 16 kHz** invece di 128 kbps stereo. Sul secondo punto, misurato sullo stesso campione: testo trascritto identico parola per parola, richiesta da 153 KB a 50 KB, latenza di trascrizione da 1,92 s a 0,99 s. Whisper lavora comunque a 16 kHz mono: tutto il resto erano byte caricati per essere buttati.
+
+Corretto anche un difetto che si presentava come errore incomprensibile: un tocco al gesto invece di una tenuta produce un file audio senza frame, e l'API rispondeva `could not process file - is it a valid media file?`. Ora la durata minima viene verificata prima di chiamare la rete, con un messaggio che dice cosa fare.
+
+Restano: streaming della trascrizione durante la registrazione, riscrittura in streaming, salto della riscrittura quando il testo grezzo è già pulito, pipeline fuori dalla finestra impostazioni.
+
+### M2 (piano originale)
 
 Obiettivo dichiarato: **primo testo visibile entro 300 ms dal rilascio, testo completo entro 900 ms** per una dettatura di 10 secondi. Oggi siamo a circa 2.000 ms.
 
