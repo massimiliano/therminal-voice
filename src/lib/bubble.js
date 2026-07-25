@@ -12,9 +12,9 @@ export const DEFAULT_BUBBLE_STATE = Object.freeze({
 // La finestra e piu grande della pill disegnata dentro: serve spazio per l'ombra e
 // per la crescita in apertura, che altrimenti verrebbe tagliata dai bordi.
 export const BUBBLE_WINDOW_SIZES = Object.freeze({
-  compact: { width: 132, height: 46 },
-  expanded: { width: 188, height: 46 },
-  wide: { width: 264, height: 46 },
+  compact: { width: 96, height: 40 },
+  expanded: { width: 118, height: 40 },
+  wide: { width: 260, height: 40 },
 });
 
 const EXPANDED_PHASES = new Set(["starting", "recording"]);

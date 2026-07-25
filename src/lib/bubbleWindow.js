@@ -14,9 +14,14 @@ import {
   isBubbleBusyPhase,
   normalizeBubblePosition,
 } from "./bubble";
+import { logDebug } from "./debugLog";
+import { IS_MAC } from "./platform";
 import { deleteSetting, readSetting } from "./settingsStorage";
 
 let bubbleWindowPromise;
+// Evita di ordinare la finestra a ogni aggiornamento del livello audio:
+// durante la dettatura publishBubbleState viene chiamata decine di volte al secondo.
+let visibilityRef = false;
 
 const BUBBLE_BOTTOM_MARGIN = 18;
 
@@ -153,10 +158,25 @@ export async function publishBubbleState(nextState) {
   // che si impara a ignorare, e quando poi serve davvero non la si nota piu.
   const shouldBeVisible = isBubbleBusyPhase(nextState?.phase);
 
-  if (shouldBeVisible) {
-    await bubbleWindow.show().catch(() => null);
-  } else {
-    await bubbleWindow.hide().catch(() => null);
+  if (visibilityRef !== shouldBeVisible) {
+    visibilityRef = shouldBeVisible;
+
+    try {
+      if (IS_MAC) {
+        // show() di Tauri rende la finestra visibile per l'applicazione ma non la
+        // ordina nello stack del window server: risultato, una pill che esiste,
+        // cambia stato e non si vede. Il percorso nativo la ordina davvero.
+        await invoke("set_bubble_visible", { visible: shouldBeVisible });
+      } else if (shouldBeVisible) {
+        await bubbleWindow.show();
+      } else {
+        await bubbleWindow.hide();
+      }
+    } catch (error) {
+      logDebug(
+        `Pill ${shouldBeVisible ? "show" : "hide"} fallito: ${error?.message || String(error)}`,
+      );
+    }
   }
 
   await invoke("set_bubble_state", {

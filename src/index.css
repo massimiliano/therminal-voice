@@ -22,6 +22,19 @@ body,
   min-height: 100%;
 }
 
+/* La finestra della pill deve essere davvero trasparente: qualunque fondo qui
+   diventa un rettangolo opaco che galleggia sopra le altre app. Le regole vanno
+   dichiarate una volta sola e con precedenza, perche il resto del foglio di stile
+   dipinge lo sfondo dell'applicazione. */
+html[data-surface="bubble"],
+html[data-surface="bubble"] body,
+html[data-surface="bubble"] #root {
+  background: transparent !important;
+  background-image: none !important;
+  min-height: 0;
+  overflow: hidden;
+}
+
 html,
 body {
   background:

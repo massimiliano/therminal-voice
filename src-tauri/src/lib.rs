@@ -139,7 +139,43 @@ fn pin_bubble_window(app: AppHandle) -> Result<(), String> {
         .get_webview_window("bubble")
         .ok_or_else(|| "finestra della pill non trovata".to_string())?;
 
-    crate::macos::window_level::pin_above_everything(&window)
+    // Come sopra: AppKit vuole il thread principale, altrimenti l'operazione riesce
+    // sulla carta e non cambia nulla sullo schermo.
+    app.run_on_main_thread(move || {
+        let _ = crate::macos::window_level::pin_above_everything(&window);
+    })
+    .map_err(|error| error.to_string())
+}
+
+/// Mostra o nasconde la pill dal lato nativo.
+///
+/// Passare da qui invece che da `show()`/`hide()` di Tauri e necessario: una finestra
+/// senza decorazioni che non deve rubare il fuoco va ordinata esplicitamente nello
+/// stack del window server, altrimenti risulta visibile all'applicazione e invisibile
+/// all'utente.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn set_bubble_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+    let window = app
+        .get_webview_window("bubble")
+        .ok_or_else(|| "finestra della pill non trovata".to_string())?;
+
+    // Le finestre di AppKit si toccano solo dal thread principale. Chiamate da un
+    // thread qualsiasi, come quello su cui girano i comandi, non danno errore e non
+    // hanno effetto: la finestra risulta mostrata e resta invisibile.
+    app.run_on_main_thread(move || {
+        if visible {
+            // Servono entrambi: `show` aggiorna lo stato che Tauri tiene per la
+            // finestra, l'ordinamento nativo la mette davanti davvero.
+            let _ = window.show();
+            let _ = crate::macos::window_level::pin_above_everything(&window);
+            let _ = crate::macos::window_level::order_front_without_focus(&window);
+        } else {
+            let _ = crate::macos::window_level::order_out(&window);
+            let _ = window.hide();
+        }
+    })
+    .map_err(|error| error.to_string())
 }
 
 /// Riaggancia l'ascolto dei tasti globali senza riavviare l'app.
@@ -210,6 +246,8 @@ pub fn run() {
             retry_key_listener,
             #[cfg(target_os = "macos")]
             pin_bubble_window,
+            #[cfg(target_os = "macos")]
+            set_bubble_visible,
             #[cfg(target_os = "macos")]
             crate::macos::audio::start_audio_capture,
             #[cfg(target_os = "macos")]

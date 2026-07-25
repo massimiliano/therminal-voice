@@ -5,7 +5,7 @@
 //! schermo intero, che e proprio il momento in cui una dettatura serve di piu.
 
 use objc2::rc::Retained;
-use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+use objc2_app_kit::{NSColor, NSWindow, NSWindowCollectionBehavior};
 use tauri::{Runtime, WebviewWindow};
 
 use crate::logger::log_debug;
@@ -42,6 +42,52 @@ pub fn pin_above_everything<R: Runtime>(window: &WebviewWindow<R>) -> Result<(),
     // Senza questo la pill comparirebbe nel commutatore di finestre.
     ns_window.setHidesOnDeactivate(false);
 
+    // `transparent: true` di Tauri agisce sulla webview, non sulla finestra che la
+    // contiene: senza queste due righe resta un rettangolo opaco attorno alla pill,
+    // ed e il difetto piu visibile possibile per un elemento che galleggia sopra
+    // tutte le altre app. Si ottiene lo stesso risultato di `macOSPrivateApi` senza
+    // dipendere da API private.
+    ns_window.setOpaque(false);
+    unsafe { ns_window.setBackgroundColor(Some(&NSColor::clearColor())) };
+    // L'ombra di sistema disegnerebbe il contorno del rettangolo, non della pill.
+    ns_window.setHasShadow(false);
+
     log_debug("pill fissata sopra tutte le finestre e gli spazi");
+    Ok(())
+}
+
+/// Porta la pill a schermo senza attivarla e senza togliere il fuoco all'app in cui
+/// si sta scrivendo.
+///
+/// `show()` di Tauri non basta per una finestra di questo tipo: risulta visibile per
+/// l'applicazione ma non viene ordinata nello stack del window server, quindi non
+/// compare. `orderFrontRegardless` e il metodo previsto per gli overlay che devono
+/// apparire mentre un'altra applicazione e in primo piano.
+pub fn order_front_without_focus<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+    let ns_window = window.ns_window().map_err(|error| error.to_string())?;
+
+    if ns_window.is_null() {
+        return Err("finestra nativa non disponibile".into());
+    }
+
+    let ns_window: Retained<NSWindow> =
+        unsafe { Retained::retain(ns_window as *mut NSWindow) }.ok_or("finestra nativa nulla")?;
+
+    ns_window.orderFrontRegardless();
+    Ok(())
+}
+
+/// Toglie la pill dallo schermo senza distruggerla.
+pub fn order_out<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+    let ns_window = window.ns_window().map_err(|error| error.to_string())?;
+
+    if ns_window.is_null() {
+        return Err("finestra nativa non disponibile".into());
+    }
+
+    let ns_window: Retained<NSWindow> =
+        unsafe { Retained::retain(ns_window as *mut NSWindow) }.ok_or("finestra nativa nulla")?;
+
+    unsafe { ns_window.orderOut(None) };
     Ok(())
 }
