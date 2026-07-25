@@ -1,5 +1,6 @@
 import { fetch } from "@tauri-apps/plugin-http";
 import { getRewriteModelOptions, REWRITE_PROMPT_PLACEHOLDER } from "./constants";
+import { fileNameForMimeType } from "./audioFormat";
 
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
 const REWRITE_INPUT_TAG = "rewrite_input";
@@ -22,8 +23,12 @@ async function parseError(response) {
 
 export async function transcribe(audioBlob, apiKey, model, language) {
   const formData = new FormData();
-  const audioFile = new File([audioBlob], "recording.webm", {
-    type: "audio/webm",
+  // Nome ed estensione seguono il formato che il registratore ha davvero prodotto:
+  // Groq riconosce il tipo dall'estensione, e un'estensione sbagliata fa rifiutare
+  // un audio valido.
+  const audioType = audioBlob.type || "audio/webm";
+  const audioFile = new File([audioBlob], fileNameForMimeType(audioType), {
+    type: audioType,
   });
 
   formData.append("file", audioFile);

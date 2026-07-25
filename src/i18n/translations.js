@@ -77,6 +77,9 @@ export const translations = {
       },
       permissions: {
         title: "Permessi di sistema",
+        inputMonitoring: "Monitoraggio input",
+        inputMonitoringDescription:
+          "Serve per accorgersi che stai tenendo premuto il gesto di dettatura.",
         accessibility: "Accessibilità",
         accessibilityDescription:
           "Serve per leggere il gesto di dettatura e per incollare il testo nell'app attiva.",
@@ -87,12 +90,13 @@ export const translations = {
           denied: "Da concedere",
           notDetermined: "Non ancora richiesto",
         },
+        openInputMonitoring: "Apri Monitoraggio input",
         openAccessibility: "Apri Accessibilità",
         openMicrophone: "Apri Microfono",
         activateListener: "Attiva il gesto",
         listenerReady: "Il gesto di dettatura è attivo.",
         listenerStopped:
-          "Il gesto di dettatura non è attivo. Concedi l'accessibilità, poi attivalo qui senza riavviare l'app.",
+          "Il gesto di dettatura non è attivo. Concedi Monitoraggio input, poi attivalo qui senza riavviare l'app.",
       },
       heroEyebrow: "Therminal Voice Control Center",
       heroTitle: "Nuova grafica, ora anche bilingue.",
@@ -380,6 +384,9 @@ export const translations = {
       },
       permissions: {
         title: "System permissions",
+        inputMonitoring: "Input Monitoring",
+        inputMonitoringDescription:
+          "Needed to notice that you are holding the dictation gesture.",
         accessibility: "Accessibility",
         accessibilityDescription:
           "Needed to read the dictation gesture and to paste text into the active app.",
@@ -390,12 +397,13 @@ export const translations = {
           denied: "Not granted",
           notDetermined: "Not requested yet",
         },
+        openInputMonitoring: "Open Input Monitoring",
         openAccessibility: "Open Accessibility",
         openMicrophone: "Open Microphone",
         activateListener: "Turn on the gesture",
         listenerReady: "The dictation gesture is active.",
         listenerStopped:
-          "The dictation gesture is off. Grant accessibility, then turn it on here without restarting the app.",
+          "The dictation gesture is off. Grant Input Monitoring, then turn it on here without restarting the app.",
       },
       heroEyebrow: "Therminal Voice Control Center",
       heroTitle: "Refreshed interface, now bilingual.",

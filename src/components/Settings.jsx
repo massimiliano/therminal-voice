@@ -281,6 +281,20 @@ function MacPermissions() {
     }
   }, [refresh]);
 
+  const handleGrantInputMonitoring = useCallback(async () => {
+    setBusy(true);
+
+    try {
+      await invoke("request_input_monitoring_permission");
+      await invoke("open_privacy_settings", { pane: "inputMonitoring" });
+    } catch (error) {
+      logDebug(`Richiesta monitoraggio input fallita: ${error?.message || String(error)}`);
+    } finally {
+      setBusy(false);
+      await refresh();
+    }
+  }, [refresh]);
+
   const handleActivateListener = useCallback(async () => {
     setBusy(true);
 
@@ -308,6 +322,22 @@ function MacPermissions() {
       </p>
 
       <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-vp-text">
+              {t("settings.permissions.inputMonitoring")}
+            </p>
+            <p className="mt-1 text-sm leading-6 text-vp-muted">
+              {t("settings.permissions.inputMonitoringDescription")}
+            </p>
+          </div>
+          <span
+            className={`text-xs uppercase tracking-[0.2em] ${PERMISSION_TONE[permissions.inputMonitoring]}`}
+          >
+            {t(`settings.permissions.states.${permissions.inputMonitoring}`)}
+          </span>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-sm font-semibold text-vp-text">
@@ -342,10 +372,22 @@ function MacPermissions() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {!accessibilityGranted ? (
+        {permissions.inputMonitoring !== "granted" ? (
           <button
             type="button"
             className="vp-btn-primary"
+            disabled={busy}
+            onClick={() => {
+              void handleGrantInputMonitoring();
+            }}
+          >
+            {t("settings.permissions.openInputMonitoring")}
+          </button>
+        ) : null}
+        {!accessibilityGranted ? (
+          <button
+            type="button"
+            className={permissions.inputMonitoring === "granted" ? "vp-btn-primary" : "vp-btn-secondary"}
             disabled={busy}
             onClick={() => {
               void handleGrantAccessibility();

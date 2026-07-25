@@ -8,10 +8,10 @@ import {
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   BUBBLE_POSITION_KEY,
-  BUBBLE_STATE_EVENT,
   BUBBLE_WINDOW_LABEL,
   DEFAULT_BUBBLE_STATE,
   getBubbleWindowSize,
+  isBubbleBusyPhase,
   normalizeBubblePosition,
 } from "./bubble";
 import { deleteSetting, readSetting } from "./settingsStorage";

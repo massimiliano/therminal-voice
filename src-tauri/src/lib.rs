@@ -201,6 +201,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             crate::macos::permissions::request_accessibility_permission,
             #[cfg(target_os = "macos")]
+            crate::macos::permissions::request_input_monitoring_permission,
+            #[cfg(target_os = "macos")]
             crate::macos::permissions::open_privacy_settings,
             #[cfg(target_os = "macos")]
             retry_key_listener,
@@ -231,17 +233,26 @@ pub fn run() {
 
                 let permissions = permissions::snapshot();
                 log_debug(format!(
-                    "permessi macOS: accessibilita={:?} microfono={:?}",
-                    permissions.accessibility, permissions.microphone
+                    "permessi macOS: accessibilita={:?} monitoraggio_input={:?} microfono={:?}",
+                    permissions.accessibility,
+                    permissions.input_monitoring,
+                    permissions.microphone
                 ));
 
-                // Senza accessibilita il gesto di dettatura non riceve nulla, e l'utente
-                // non ha modo di capirlo: il dialogo di sistema e l'unico punto in cui
-                // macOS spiega cosa sta chiedendo e chi lo chiede.
-                if permissions.accessibility != PermissionState::Granted && !launched_from_autostart
-                {
-                    log_debug("accessibilita mancante: mostro il dialogo di sistema");
-                    permissions::request_accessibility();
+                if !launched_from_autostart {
+                    // Servono entrambi e l'utente li confonde: il monitoraggio input fa
+                    // arrivare i tasti, l'accessibilita permette di incollare il testo.
+                    // Chiederne uno solo lascia l'app a meta, in un modo che sembra
+                    // un guasto invece che un permesso mancante.
+                    if permissions.input_monitoring != PermissionState::Granted {
+                        log_debug("monitoraggio input mancante: mostro il dialogo di sistema");
+                        permissions::request_input_monitoring();
+                    }
+
+                    if permissions.accessibility != PermissionState::Granted {
+                        log_debug("accessibilita mancante: mostro il dialogo di sistema");
+                        permissions::request_accessibility();
+                    }
                 }
             }
 

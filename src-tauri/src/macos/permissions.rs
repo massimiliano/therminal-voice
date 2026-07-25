@@ -29,6 +29,19 @@ extern "C" {
     static AVMediaTypeAudio: *const objc2_foundation::NSString;
 }
 
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOHIDCheckAccess(request: u32) -> u32;
+    fn IOHIDRequestAccess(request: u32) -> bool;
+}
+
+/// kIOHIDRequestTypeListenEvent: leggere gli eventi di input senza modificarli.
+const HID_REQUEST_LISTEN_EVENT: u32 = 1;
+/// kIOHIDAccessTypeGranted
+const HID_ACCESS_GRANTED: u32 = 0;
+/// kIOHIDAccessTypeUnknown: mai chiesto.
+const HID_ACCESS_UNKNOWN: u32 = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionState {
@@ -43,6 +56,9 @@ pub enum PermissionState {
 #[serde(rename_all = "camelCase")]
 pub struct PermissionsSnapshot {
     pub accessibility: PermissionState,
+    /// Permesso distinto dall'accessibilita e altrettanto necessario: senza,
+    /// l'event tap viene creato ma non riceve un solo evento.
+    pub input_monitoring: PermissionState,
     pub microphone: PermissionState,
     /// L'accessibilita concessa non garantisce che il tap sia partito: se l'utente la
     /// concede dopo l'avvio, il gesto resta fermo finche non lo si riavvia.
@@ -79,6 +95,23 @@ pub fn request_accessibility() -> PermissionState {
     }
 }
 
+/// Stato del Monitoraggio input, il permesso che serve davvero a un event tap in
+/// sola lettura sui tasti. L'accessibilita da sola non basta, e la differenza non
+/// e visibile da nessuna parte: il tap si crea e resta muto.
+pub fn input_monitoring_state() -> PermissionState {
+    match unsafe { IOHIDCheckAccess(HID_REQUEST_LISTEN_EVENT) } {
+        HID_ACCESS_GRANTED => PermissionState::Granted,
+        HID_ACCESS_UNKNOWN => PermissionState::NotDetermined,
+        _ => PermissionState::Denied,
+    }
+}
+
+/// Mostra il dialogo di sistema per il Monitoraggio input, se non e mai stato chiesto.
+pub fn request_input_monitoring() -> PermissionState {
+    unsafe { IOHIDRequestAccess(HID_REQUEST_LISTEN_EVENT) };
+    input_monitoring_state()
+}
+
 pub fn microphone_state() -> PermissionState {
     use objc2::{class, msg_send};
 
@@ -100,12 +133,13 @@ pub fn snapshot() -> PermissionsSnapshot {
 
     PermissionsSnapshot {
         accessibility,
+        input_monitoring: input_monitoring_state(),
         microphone: microphone_state(),
         // Verificato sul campo: senza accessibilita CGEventTapCreate riesce lo stesso e
         // restituisce un tap valido, che pero non ricevera mai un evento. Riportare
         // "attivo" solo perche il tap esiste farebbe dire all'app che va tutto bene
         // mentre il gesto non funziona.
-        key_listener_running: accessibility == PermissionState::Granted
+        key_listener_running: input_monitoring_state() == PermissionState::Granted
             && crate::macos::event_tap::is_running(),
         key_listener_receiving: crate::macos::event_tap::has_received_events(),
     }
@@ -119,6 +153,11 @@ pub fn get_permissions() -> PermissionsSnapshot {
 #[tauri::command]
 pub fn request_accessibility_permission() -> PermissionState {
     request_accessibility()
+}
+
+#[tauri::command]
+pub fn request_input_monitoring_permission() -> PermissionState {
+    request_input_monitoring()
 }
 
 /// Apre direttamente la voce giusta delle Impostazioni di Sistema: senza questo l'utente
