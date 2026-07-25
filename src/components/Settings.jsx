@@ -102,6 +102,8 @@ const PHASE_META = {
 
 /// Sotto questa soglia il gesto e stato un tocco, non una dettatura.
 const MIN_RECORDING_MS = 400;
+/// Nessuno detta ininterrottamente per cinque minuti: oltre, e un gesto rimasto appeso.
+const MAX_RECORDING_MS = 5 * 60 * 1000;
 /// Un webm/opus senza frame audio pesa poche centinaia di byte.
 const MIN_AUDIO_BYTES = 1200;
 
@@ -614,8 +616,18 @@ function Settings() {
     }
 
     const tick = () => {
-      if (recordingStartedAtRef.current) {
-        setRecordingMs(Date.now() - recordingStartedAtRef.current);
+      if (!recordingStartedAtRef.current) {
+        return;
+      }
+
+      const elapsed = Date.now() - recordingStartedAtRef.current;
+      setRecordingMs(elapsed);
+
+      // Rete di sicurezza: se il rilascio del tasto va perso, senza questo la
+      // registrazione resta aperta per sempre e l'app sembra bloccata.
+      if (elapsed > MAX_RECORDING_MS) {
+        logDebug("Registrazione chiusa d'ufficio: durata massima superata");
+        void requestRecordingStopRef.current();
       }
     };
 
@@ -826,6 +838,7 @@ function Settings() {
   // handleRecordingStart deve poter annullare senza dipendere da handleRecordingCancel,
   // che a sua volta verrebbe ricreato a ogni cambio di fase.
   const handleRecordingCancelRef = useRef(handleRecordingCancel);
+  const requestRecordingStopRef = useRef(() => Promise.resolve());
 
   useEffect(() => {
     handleRecordingCancelRef.current = handleRecordingCancel;
@@ -845,6 +858,10 @@ function Settings() {
 
     await handleRecordingStop();
   }, [handleRecordingStop]);
+
+  useEffect(() => {
+    requestRecordingStopRef.current = requestRecordingStop;
+  }, [requestRecordingStop]);
 
   useEffect(() => {
     let disposed = false;

@@ -49,7 +49,8 @@
     },
     "macOS": {
       "minimumSystemVersion": "14.0",
-      "signingIdentity": "Therminal Voice Dev"
+      "signingIdentity": "Therminal Voice Dev",
+      "entitlements": "entitlements.plist"
     }
   }
 }

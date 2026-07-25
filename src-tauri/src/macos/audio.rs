@@ -22,9 +22,6 @@ const TARGET_SAMPLE_RATE: u32 = 16_000;
 /// Oltre questa durata la registrazione si ferma da sola: un gesto rimasto premuto
 /// per un incidente non deve riempire la memoria.
 const MAX_RECORDING_SECONDS: usize = 300;
-/// Sotto questo picco non c'e parlato, solo rumore di fondo. Tarato sopra il fruscio
-/// di un microfono aperto in una stanza silenziosa e sotto una voce sussurrata.
-const SILENCE_PEAK_THRESHOLD: f32 = 0.012;
 /// Riconosciuto dal frontend per mostrare un messaggio comprensibile invece dell'errore grezzo.
 pub const SILENCE_ERROR: &str = "SILENCE";
 
@@ -231,6 +228,49 @@ fn resample_to_target(samples: &[f32], source_rate: u32) -> Vec<f32> {
     output
 }
 
+/// Riconosce la presenza di parlato distinguendolo dal rumore di fondo.
+///
+/// Il criterio non e "quanto e forte" ma "quanto e strutturato": il rumore di una
+/// stanza ha un'energia piatta e continua, la voce alterna sillabe e pause, quindi
+/// produce frame nettamente piu energici del proprio fondo. Confrontare ogni frame
+/// con il fondo stimato funziona sia in una stanza silenziosa sia in un bar.
+fn contains_speech(samples: &[f32]) -> bool {
+    const FRAME: usize = TARGET_SAMPLE_RATE as usize / 50; // 20 ms
+    const MIN_SPEECH_FRAMES: usize = 8; // circa 160 ms di voce
+    const NOISE_MULTIPLIER: f32 = 3.0;
+    /// Sotto questo livello non c'e voce nemmeno sussurrata, per quanto sia
+    /// silenziosa la stanza attorno.
+    const ABSOLUTE_FLOOR: f32 = 0.02;
+
+    if samples.len() < FRAME * 4 {
+        return false;
+    }
+
+    let mut frame_levels: Vec<f32> = samples.chunks(FRAME).map(block_level).collect();
+
+    if frame_levels.len() < 4 {
+        return false;
+    }
+
+    // Il fondo si stima dal quinto percentile: prendere il minimo assoluto lo
+    // renderebbe ostaggio di un singolo frame vuoto.
+    let mut sorted = frame_levels.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let noise_floor = sorted[sorted.len() / 20];
+    let threshold = (noise_floor * NOISE_MULTIPLIER).max(ABSOLUTE_FLOOR);
+
+    let speech_frames = frame_levels
+        .drain(..)
+        .filter(|level| *level > threshold)
+        .count();
+
+    log_debug(format!(
+        "analisi parlato: fondo {noise_floor:.4}, soglia {threshold:.4}, frame attivi {speech_frames}"
+    ));
+
+    speech_frames >= MIN_SPEECH_FRAMES
+}
+
 fn encode_wav(samples: &[f32]) -> Result<Vec<u8>, String> {
     let spec = hound::WavSpec {
         channels: 1,
@@ -276,13 +316,12 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
     let resampled = resample_to_target(&mono, recorder.source_sample_rate);
     let duration_ms = (resampled.len() as u64 * 1000) / TARGET_SAMPLE_RATE as u64;
 
-    // Whisper non restituisce una stringa vuota sul silenzio: inventa. Su una
-    // registrazione senza voce produce frasi come "Grazie a tutti", che poi
-    // verrebbero incollate. Meglio fermarsi prima di chiamare la rete.
-    let peak = resampled.iter().fold(0.0_f32, |max, s| max.max(s.abs()));
-
-    if peak < SILENCE_PEAK_THRESHOLD {
-        log_debug(format!("registrazione scartata: silenzio (picco {peak:.4})"));
+    // Whisper non restituisce una stringa vuota quando non c'e parlato: inventa.
+    // Su due secondi di stanza vuota ha prodotto "Grazie a tutti." e "Che pizzaiolo
+    // vuoi?", e quel testo sarebbe finito incollato. Il picco da solo non basta a
+    // distinguerli, perche il rumore di una stanza normale lo supera.
+    if !contains_speech(&resampled) {
+        log_debug("registrazione scartata: nessun parlato rilevato");
         return Err(SILENCE_ERROR.to_string());
     }
 
@@ -301,9 +340,15 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
     })
 }
 
+/// Asincrono e su un thread apposito: la prima volta qui dentro si aspetta che
+/// l'utente risponda alla richiesta del microfono, e bloccare un thread del runtime
+/// significherebbe fermare anche la consegna degli eventi, lasciando la dettatura
+/// appesa a meta.
 #[tauri::command]
-pub fn start_audio_capture() -> Result<(), String> {
-    start_capture()
+pub async fn start_audio_capture() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(start_capture)
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// Restituisce il WAV come binario grezzo. Passarlo come array JSON significherebbe

@@ -489,10 +489,6 @@ fn start_modifier_shortcut_listener<R: Runtime>(
                 }
             }
             TapEvent::Modifiers(flags) => {
-                log_debug(format!(
-                    "modificatori: ctrl={} shift={} alt={} cmd={} fn={}",
-                    flags.control, flags.shift, flags.alt, flags.command, flags.fn_key
-                ));
                 let pressed = PressedModifiers {
                     control: flags.control,
                     shift: flags.shift,
