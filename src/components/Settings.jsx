@@ -102,6 +102,8 @@ const PHASE_META = {
 
 /// Sotto questa soglia il gesto e stato un tocco, non una dettatura.
 const MIN_RECORDING_MS = 400;
+/// Quanto resta a schermo un messaggio di errore prima che la pill si richiuda.
+const ERROR_DISPLAY_MS = 3000;
 /// Nessuno detta ininterrottamente per cinque minuti: oltre, e un gesto rimasto appeso.
 const MAX_RECORDING_MS = 5 * 60 * 1000;
 /// Un webm/opus senza frame audio pesa poche centinaia di byte.
@@ -667,8 +669,16 @@ function Settings() {
 
     window.clearTimeout(errorTimerRef.current);
     errorTimerRef.current = window.setTimeout(() => {
-      setPhase("idle");
-    }, 3000);
+      errorTimerRef.current = null;
+
+      // Solo se l'errore e ancora quello che stiamo mostrando. Senza questo
+      // controllo il timer di un errore vecchio interrompe la dettatura appena
+      // iniziata, tre secondi dopo, mentre l'utente sta ancora parlando: la fase
+      // torna a "idle" e il rilascio del tasto viene poi ignorato.
+      if (phaseRef.current === "error") {
+        setPhase("idle");
+      }
+    }, ERROR_DISPLAY_MS);
   }, []);
 
   const handleRecordingStop = useCallback(async () => {
@@ -798,6 +808,10 @@ function Settings() {
     startPendingRef.current = true;
     stopPendingRef.current = false;
     cancelPendingRef.current = false;
+    // Una nuova dettatura chiude il discorso con l'errore precedente: lasciare vivo
+    // quel timer significa vederselo arrivare addosso a meta frase.
+    window.clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = null;
     setPhase("starting");
     setErrorMessage("");
     setLastPipelineMessage("");
