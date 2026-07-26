@@ -35,19 +35,13 @@
     "active": true,
     "targets": [
       "app",
-      "dmg",
-      "nsis"
+      "dmg"
     ],
     "icon": [
       "icons/icon.png",
       "icons/icon.ico",
       "icons/icon.icns"
     ],
-    "windows": {
-      "nsis": {
-        "installMode": "currentUser"
-      }
-    },
     "macOS": {
       "minimumSystemVersion": "14.0",
       "signingIdentity": "Therminal Voice Dev",
