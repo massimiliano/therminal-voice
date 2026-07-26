@@ -168,7 +168,20 @@ fn load_anchor(app: &AppHandle) -> (f64, f64) {
         Some((x, y))
     });
 
-    clamp_anchor(app, salvato.unwrap_or_else(|| default_anchor(app)))
+    let grezzo = salvato.unwrap_or_else(|| default_anchor(app));
+    let corretto = clamp_anchor(app, grezzo);
+
+    // Se il valore salvato era fuori dallo schermo lo si riscrive corretto, una
+    // volta sola. Senza, un centro finito fuori resterebbe li per sempre: a ogni
+    // comparsa verrebbe riportato al bordo, e da fuori sembrerebbe che la pill
+    // rifiuti di restare dove l'hai messa. E' esattamente il sintomo lasciato
+    // dalla deriva che questa versione corregge.
+    if (corretto.0 - grezzo.0).abs() > 0.5 || (corretto.1 - grezzo.1).abs() > 0.5 {
+        log_debug("pill: posizione salvata fuori dallo schermo, riportata dentro");
+        save_anchor(app, corretto);
+    }
+
+    corretto
 }
 
 #[cfg(target_os = "macos")]
@@ -212,8 +225,6 @@ fn apply_geometry(app: &AppHandle, phase: &'static str) {
     };
 
     let colloca = move |window: tauri::WebviewWindow| {
-        MOVING_OURSELVES.store(true, Ordering::SeqCst);
-
         let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize {
             width: larghezza,
             height: altezza,
@@ -222,13 +233,6 @@ fn apply_geometry(app: &AppHandle, phase: &'static str) {
             x: anchor.0 - larghezza / 2.0,
             y: anchor.1 - altezza / 2.0,
         }));
-
-        // Il segnale di spostamento arriva dopo, non durante: senza questa
-        // attesa la guardia si riaprirebbe prima che il segnale sia passato.
-        thread::spawn(|| {
-            thread::sleep(Duration::from_millis(60));
-            MOVING_OURSELVES.store(false, Ordering::SeqCst);
-        });
     };
 
     let attuale = window
@@ -257,17 +261,29 @@ fn apply_geometry(app: &AppHandle, phase: &'static str) {
 
 static GEOMETRY_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Vero mentre siamo noi a muovere la finestra.
+/// Vero se lo spostamento appena avvenuto e opera della mano dell'utente.
 ///
-/// Ridimensionare e riposizionare sono due operazioni distinte, e fra l'una e
-/// l'altra il sistema segnala uno spostamento con la misura nuova e la posizione
-/// vecchia. Preso per buono, quel fotogramma intermedio salverebbe un centro
-/// sbagliato, e la pill migrerebbe da sola di qualche pixel a ogni dettatura.
-static MOVING_OURSELVES: AtomicBool = AtomicBool::new(false);
-
-/// Vero se lo spostamento appena avvenuto e opera dell'utente.
+/// Si chiede al sistema se il pulsante sinistro sia premuto adesso. Nessuno
+/// trascina una finestra senza tenere premuto, e noi non premiamo mai: la
+/// distinzione e netta e non dipende da come cadono i tempi.
+///
+/// Il tentativo precedente era una guardia a tempo, alzata mentre muovevamo noi
+/// e riabbassata dopo sessanta millisecondi. Non poteva reggere. Ridimensionare
+/// e riposizionare sono due operazioni distinte, e cambiando l'altezza AppKit
+/// tiene fermo il bordo inferiore: il bordo superiore si sposta da solo, e il
+/// sistema lo segnala come uno spostamento. Se quel segnale arrivava fuori dalla
+/// finestra dei sessanta millisecondi veniva preso per un gesto dell'utente, e
+/// il centro salvato scivolava di qualche punto. A ogni dettatura un altro po',
+/// finche non usciva dallo schermo e veniva riportato al bordo: da fuori sembra
+/// che la pill torni da sola alla posizione predefinita.
+#[cfg(target_os = "macos")]
 pub fn move_is_from_user() -> bool {
-    !MOVING_OURSELVES.load(Ordering::SeqCst)
+    use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGMouseButton};
+
+    CGEventSource::button_state(
+        CGEventSourceStateID::CombinedSessionState,
+        CGMouseButton::Left,
+    )
 }
 
 #[cfg(target_os = "macos")]
