@@ -58,6 +58,11 @@ const MIN_RECORDING: Duration = Duration::from_millis(350);
 static SENDER: OnceLock<Sender<Command>> = OnceLock::new();
 static LEVEL_TICKER_RUNNING: AtomicBool = AtomicBool::new(false);
 
+/// Vero quando il coordinatore non ha niente per le mani. Lo scrive solo lui, e
+/// serve all'osservatore dello stato per sapere quando puo parlare senza
+/// sovrascrivere una dettatura in corso.
+static PIPELINE_IDLE: AtomicBool = AtomicBool::new(true);
+
 /// Numero di serie della dettatura corrente.
 ///
 /// La pipeline lavora su un altro thread e puo metterci qualche secondo. Se nel
@@ -96,6 +101,65 @@ enum Stage {
     Showing,
 }
 
+/// Vero quando la dettatura funzionerebbe davvero, adesso.
+///
+/// Non basta che l'app sia aperta: servono i due permessi di sistema, il
+/// microfono, una chiave API e un tap che stia ricevendo eventi. Se manca una
+/// di queste cose premere fn non produce niente, ed e indistinguibile da un
+/// guasto finche qualcuno non lo dice.
+pub fn is_ready(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::macos::permissions::{self, PermissionState};
+
+        let permessi = permissions::snapshot();
+        let concessi = permessi.accessibility == PermissionState::Granted
+            && permessi.input_monitoring == PermissionState::Granted
+            && permessi.microphone == PermissionState::Granted;
+
+        if !concessi || !crate::macos::gesture::is_running() {
+            return false;
+        }
+    }
+
+    !config::load(app).api_key.trim().is_empty()
+}
+
+/// Tiene aggiornato l'indicatore di riposo senza che l'utente debba riavviare.
+///
+/// Un permesso concesso mentre l'app e in esecuzione deve accendere la pill da
+/// solo: chiedere un riavvio per vedere il proprio lavoro riflesso e il genere
+/// di attrito che fa credere che l'app sia rotta.
+fn start_readiness_watcher(app: AppHandle) {
+    thread::Builder::new()
+        .name("stato-di-prontezza".into())
+        .spawn(move || {
+            let mut ultimo: Option<bool> = None;
+
+            loop {
+                // Solo a riposo: durante una dettatura la fase la comanda il
+                // coordinatore, e sovrascriverla da qui sarebbe reintrodurre
+                // proprio il secondo scrittore che abbiamo appena tolto.
+                if !LEVEL_TICKER_RUNNING.load(Ordering::SeqCst) && PIPELINE_IDLE.load(Ordering::SeqCst)
+                {
+                    let pronta = is_ready(&app);
+
+                    if ultimo != Some(pronta) {
+                        ultimo = Some(pronta);
+                        log_debug(format!(
+                            "stato: {}",
+                            if pronta { "pronta" } else { "non pronta" }
+                        ));
+                        overlay::publish_idle(&app, pronta);
+                    }
+                }
+
+                thread::sleep(Duration::from_secs(3));
+            }
+        })
+        .expect("thread dello stato");
+}
+
 pub fn send(command: Command) {
     if let Some(sender) = SENDER.get() {
         if sender.send(command).is_err() {
@@ -123,8 +187,15 @@ pub fn start(app: AppHandle) {
             let mut recording_since: Option<Instant> = None;
 
             log_debug("coordinatore avviato");
+            start_readiness_watcher(app.clone());
 
             loop {
+                // Un punto solo in cui si racconta a chi guarda da fuori se il
+                // coordinatore sia libero. Qui `stage` riflette gia l'ultimo
+                // comando servito, quindi il valore e sempre coerente, cosa che
+                // non sarebbe vera aggiornandolo sparso a ogni assegnazione.
+                PIPELINE_IDLE.store(stage == Stage::Idle, Ordering::SeqCst);
+
                 // Il prossimo risveglio e la scadenza piu vicina fra il rilascio
                 // differito e la fine della fase corrente. Tenerle qui, invece
                 // che in timer sparsi, e cio che impedisce a una scadenza vecchia
@@ -183,7 +254,7 @@ pub fn start(app: AppHandle) {
                             }
                             Stage::Showing => {
                                 stage = Stage::Idle;
-                                overlay::publish_idle(&app);
+                                overlay::publish_idle(&app, is_ready(&app));
                             }
                             _ => {}
                         }
@@ -267,7 +338,7 @@ pub fn start(app: AppHandle) {
                                 GENERATION.fetch_add(1, Ordering::SeqCst);
                                 stage = Stage::Idle;
                                 stage_deadline = None;
-                                overlay::publish_idle(&app);
+                                overlay::publish_idle(&app, is_ready(&app));
                             }
                             Stage::Working => {
                                 // La pipeline non si puo fermare a meta, ma si puo
@@ -280,12 +351,12 @@ pub fn start(app: AppHandle) {
                                 GENERATION.fetch_add(1, Ordering::SeqCst);
                                 stage = Stage::Idle;
                                 stage_deadline = None;
-                                overlay::publish_idle(&app);
+                                overlay::publish_idle(&app, is_ready(&app));
                             }
                             Stage::Showing => {
                                 stage = Stage::Idle;
                                 stage_deadline = None;
-                                overlay::publish_idle(&app);
+                                overlay::publish_idle(&app, is_ready(&app));
                             }
                             Stage::Idle => {}
                         }
@@ -346,7 +417,7 @@ fn finish_recording(
         ));
         *stage = Stage::Idle;
         *stage_deadline = None;
-        overlay::publish_idle(app);
+        overlay::publish_idle(app, is_ready(app));
         return;
     }
 

@@ -11,7 +11,7 @@
 //! espande e si contrae dentro, via CSS. Ridimensionare la finestra a ogni
 //! cambio di stato costa un riposizionamento del window server, e si vede.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -29,9 +29,19 @@ const WINDOW_HEIGHT: f64 = 132.0;
 /// Distanza dal bordo inferiore dello schermo utile.
 const BOTTOM_MARGIN: f64 = 12.0;
 
-/// Ultimo stato pubblicato, per non riordinare la finestra a ogni fotogramma del
-/// livello audio. Scritto solo dal coordinatore e dal suo ticker.
-static LAST_VISIBLE: AtomicU64 = AtomicU64::new(0);
+/// Se la finestra risulti gia ordinata davanti. Evita di riordinarla a ogni
+/// fotogramma del livello audio.
+static SHOWN: AtomicU64 = AtomicU64::new(0);
+
+/// L'utente ha chiesto di non vederla. E l'unico motivo per cui la pill sparisce:
+/// la fase non c'entra piu.
+///
+/// A riposo la pill resta a schermo, minima e attenuata. Tenerla nascosta
+/// sembrava discreto, ma toglie l'unica cosa che l'utente puo guardare per
+/// sapere se l'app e viva: senza, l'unico modo di scoprirlo e premere fn e
+/// sperare. Wispr Flow tiene la sua barra sempre presente proprio per questo,
+/// e la descrive come qualcosa che "segnala disponibilita senza rumore".
+static USER_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "macos")]
 tauri_nspanel::tauri_panel! {
@@ -150,7 +160,8 @@ pub fn create(_app: &AppHandle) -> Result<(), String> {
 fn set_visible(app: &AppHandle, visible: bool) {
     use tauri_nspanel::ManagerExt;
 
-    let was_visible = LAST_VISIBLE.swap(u64::from(visible), Ordering::SeqCst) == 1;
+    let visible = visible && !USER_HIDDEN.load(Ordering::SeqCst);
+    let was_visible = SHOWN.swap(u64::from(visible), Ordering::SeqCst) == 1;
     if was_visible == visible {
         return;
     }
@@ -196,17 +207,40 @@ fn publish(app: &AppHandle, state: PillState, visible: bool) {
     let _ = app.emit_to(tauri::EventTarget::webview_window(WINDOW_LABEL), STATE_EVENT, state);
 }
 
-pub fn publish_idle(app: &AppHandle) {
+/// A riposo, con l'indicazione se l'app sia davvero pronta a dettare.
+///
+/// La differenza fra "pronta" e "non pronta" e la ragione per cui la pill resta
+/// a schermo. Un permesso revocato o una chiave mancante prima si scoprivano
+/// solo premendo fn e non ottenendo niente, che dall'esterno e indistinguibile
+/// da un guasto.
+pub fn publish_idle(app: &AppHandle, ready: bool) {
     publish(
         app,
         PillState {
-            phase: "idle",
+            phase: if ready { "idle" } else { "notReady" },
             level: 0.0,
             elapsed_ms: 0,
             message: String::new(),
         },
-        false,
+        true,
     );
+}
+
+/// Nasconde o rimostra la pill su richiesta dell'utente.
+///
+/// Un indicatore sempre a schermo e utile finche non da fastidio. La critica
+/// piu ricorrente a Wispr Flow e proprio che la sua barra copre il pulsante
+/// Invia di Gmail e i controlli delle videochiamate, quindi la via d'uscita
+/// deve esserci ed essere a un clic.
+pub fn set_user_hidden(app: &AppHandle, hidden: bool) {
+    USER_HIDDEN.store(hidden, Ordering::SeqCst);
+    // Forza il prossimo confronto: lo stato desiderato e cambiato sotto i piedi.
+    SHOWN.store(u64::from(hidden), Ordering::SeqCst);
+    set_visible(app, !hidden);
+}
+
+pub fn is_user_hidden() -> bool {
+    USER_HIDDEN.load(Ordering::SeqCst)
 }
 
 pub fn publish_recording(app: &AppHandle, elapsed_ms: u64) {

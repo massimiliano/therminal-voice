@@ -8,7 +8,7 @@ mod overlay;
 mod macos;
 
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager,
 };
@@ -32,14 +32,34 @@ fn show_settings_window(app: &AppHandle) {
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let settings_item = MenuItem::with_id(app, "settings", "Impostazioni", true, None::<&str>)?;
+    // La pill sta sempre a schermo per dire che l'app e viva, ma un indicatore
+    // fisso e utile finche non da fastidio: la critica piu ricorrente a Wispr
+    // Flow e che la sua barra copre il pulsante Invia di Gmail. La via d'uscita
+    // deve essere a un clic.
+    let pill_item = CheckMenuItem::with_id(
+        app,
+        "toggle-pill",
+        "Mostra la pill",
+        true,
+        true,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, "quit", "Esci", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&settings_item, &pill_item, &quit_item])?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "settings" => show_settings_window(app),
+            "toggle-pill" => {
+                let nascosta = !crate::overlay::is_user_hidden();
+                crate::overlay::set_user_hidden(app, nascosta);
+                log_debug(format!(
+                    "pill {} dall'utente",
+                    if nascosta { "nascosta" } else { "rimostrata" }
+                ));
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -206,6 +226,13 @@ pub fn run() {
             }
 
             build_tray(app.handle())?;
+
+            // Primo fotogramma: la pill compare gia dicendo se e pronta, invece
+            // di restare invisibile finche non si preme fn. Era quello il punto
+            // cieco: senza indicatore, "l'app e viva" e "l'app e morta" hanno
+            // esattamente lo stesso aspetto.
+            overlay::publish_idle(app.handle(), coordinator::is_ready(app.handle()));
+
             log_debug("avvio completato");
 
             Ok(())

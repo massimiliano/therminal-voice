@@ -34,57 +34,92 @@
       .pill {
         display: flex;
         align-items: center;
-        gap: 10px;
-        height: 36px;
-        padding: 0 14px;
-        border-radius: 18px;
+        gap: 9px;
+        height: 24px;
+        padding: 0 11px;
+        border-radius: 999px;
 
-        /* Superficie scura e compatta, come la barra di Wispr Flow. Il bordo
-           sottile chiaro la stacca dagli sfondi scuri, dove un rettangolo nero
-           su nero sparirebbe. */
-        background: rgba(18, 18, 20, 0.92);
-        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(18, 18, 20, 0.9);
+        border: 1px solid rgba(255, 255, 255, 0.09);
         -webkit-backdrop-filter: blur(20px) saturate(1.4);
 
-        opacity: 0;
-        transform: translateY(6px) scale(0.94);
+        /* A riposo c'è, ma si fa dimenticare. È il compromesso che regge tutto:
+           un indicatore che non si vede non dice niente, uno che si vede troppo
+           diventa la cosa che l'utente impara a odiare. */
+        opacity: 0.42;
+
         transition:
-          opacity 160ms cubic-bezier(0.32, 0.72, 0, 1),
-          transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+          height 190ms cubic-bezier(0.32, 0.72, 0, 1),
+          padding 190ms cubic-bezier(0.32, 0.72, 0, 1),
+          opacity 190ms ease,
+          gap 190ms cubic-bezier(0.32, 0.72, 0, 1);
       }
 
-      body[data-phase]:not([data-phase="idle"]) .pill {
+      /* Mentre succede qualcosa la pill si alza e si fa vedere. La stessa forma
+         che stava dormendo in basso, non un elemento nuovo. */
+      body[data-phase="recording"] .pill,
+      body[data-phase="working"] .pill,
+      body[data-phase="done"] .pill,
+      body[data-phase="error"] .pill {
+        height: 34px;
+        padding: 0 14px;
+        gap: 10px;
         opacity: 1;
-        transform: translateY(0) scale(1);
       }
 
-      /* Il pallino di stato: ambra mentre ascolta, è il segnale "sono acceso". */
+      body[data-phase="notReady"] .pill { opacity: 0.72; }
+
       .dot {
-        width: 7px;
-        height: 7px;
+        width: 6px;
+        height: 6px;
         border-radius: 50%;
-        background: #ffa946;
+        background: rgba(255, 255, 255, 0.55);
         flex: none;
-        transition: background 200ms ease;
+        transition: background 220ms ease, width 190ms ease, height 190ms ease;
       }
-      body[data-phase="working"] .dot { background: rgba(255, 255, 255, 0.45); }
-      body[data-phase="done"]    .dot { background: #4ade80; }
-      body[data-phase="error"]   .dot { background: #f87171; }
+
+      body[data-phase="recording"] .dot { background: #ffa946; width: 7px; height: 7px; }
+      body[data-phase="working"]   .dot { background: rgba(255, 255, 255, 0.5); width: 7px; height: 7px; }
+      body[data-phase="done"]      .dot { background: #4ade80; width: 7px; height: 7px; }
+      body[data-phase="error"]     .dot { background: #f87171; width: 7px; height: 7px; }
+
+      /* Manca un permesso o la chiave: il respiro lento distingue "non sono
+         pronta" da "sono a riposo" senza scrivere niente. */
+      body[data-phase="notReady"] .dot {
+        background: #ffa946;
+        animation: respiro 2.4s ease-in-out infinite;
+      }
+
+      @keyframes respiro {
+        0%, 100% { opacity: 0.35; }
+        50%      { opacity: 1; }
+      }
 
       .bars {
         display: flex;
         align-items: center;
         gap: 3px;
         height: 18px;
+        transition: max-width 190ms cubic-bezier(0.32, 0.72, 0, 1), opacity 150ms ease;
+        max-width: 60px;
+        overflow: hidden;
+      }
+
+      body[data-phase="done"] .bars,
+      body[data-phase="error"] .bars {
+        max-width: 0;
+        opacity: 0;
       }
 
       .bar {
         width: 3px;
         border-radius: 2px;
         background: #ffffff;
-        /* L'altezza la scrive JavaScript a ogni fotogramma, quindi qui niente
-           transizione: si sommerebbe allo smorzamento già applicato ai valori e
-           renderebbe la forma d'onda molle e in ritardo sulla voce. */
+        flex: none;
+        /* L'altezza la scrive JavaScript a ogni fotogramma mentre si registra,
+           quindi niente transizione: si sommerebbe allo smorzamento già
+           applicato ai valori e renderebbe la forma d'onda molle e in ritardo
+           sulla voce. Negli altri stati le barre stanno ferme al minimo. */
         height: 3px;
       }
 
@@ -105,14 +140,23 @@
         50%      { height: 14px; opacity: 1; }
       }
 
+      .collassabile {
+        max-width: 0;
+        opacity: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        transition: max-width 190ms cubic-bezier(0.32, 0.72, 0, 1), opacity 150ms ease;
+      }
+
+      body[data-phase="recording"] .timer { max-width: 44px; opacity: 1; }
+      body[data-phase="done"] .label,
+      body[data-phase="error"] .label { max-width: 300px; opacity: 1; }
+
       .label {
         font-size: 12px;
         font-weight: 500;
         letter-spacing: -0.01em;
         color: rgba(255, 255, 255, 0.92);
-        white-space: nowrap;
-        max-width: 300px;
-        overflow: hidden;
         text-overflow: ellipsis;
       }
 
@@ -123,11 +167,10 @@
         color: rgba(255, 255, 255, 0.5);
       }
 
-      .hidden { display: none; }
-
       @media (prefers-reduced-motion: reduce) {
-        .pill { transition: none; }
+        .pill, .dot, .bars, .collassabile { transition: none; }
         body[data-phase="working"] .bar { animation: none; height: 9px; }
+        body[data-phase="notReady"] .dot { animation: none; opacity: 1; }
       }
     </style>
   </head>
@@ -138,8 +181,8 @@
         <span class="bar"></span><span class="bar"></span><span class="bar"></span>
         <span class="bar"></span><span class="bar"></span>
       </div>
-      <span class="timer hidden" id="timer">0:00</span>
-      <span class="label hidden" id="label"></span>
+      <span class="timer collassabile" id="timer">0:00</span>
+      <span class="label collassabile" id="label"></span>
     </div>
     <script type="module" src="/src/pill.js"></script>
   </body>

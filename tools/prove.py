@@ -210,25 +210,60 @@ def scenario_rimbalzo_del_tasto():
 
 
 def scenario_pill_visibile():
-    """La pill deve essere davvero elencata fra le finestre a schermo mentre
-    si parla, e sparire dopo. Controllato sul window server, non sul log."""
-    svuota_bersaglio()
+    """La pill deve stare a schermo sempre, non solo mentre si parla.
+
+    E cambiata rispetto alla prima versione, dove questa prova pretendeva
+    l'opposto. Nascondere la pill a riposo sembrava discreto, e invece toglieva
+    l'unica cosa che l'utente puo guardare per sapere se l'app e viva: senza,
+    "in funzione" e "morta" hanno esattamente lo stesso aspetto. Ora resta,
+    minima e attenuata, e si espande quando serve.
+
+    Il controllo passa dal window server per la presenza, e dal log per le fasi:
+    la finestra ospite non cambia misura fra riposo e registrazione, e la pill
+    dentro cresce via CSS, quindi la geometria da sola non distingue i due stati.
+    """
+    inizio = log_lunghezza()
+
+    a_riposo_prima = pill_a_schermo()
+
     tasti("fndown")
-    time.sleep(0.5)
-    vista_durante = pill_a_schermo()
+    time.sleep(0.6)
+    durante = pill_a_schermo()
     proc = subprocess.Popen(["afplay", str(AUDIO[0])])
     proc.wait()
     time.sleep(0.4)
     tasti("fnup")
     attendi_testo()
-    time.sleep(2.5)
-    vista_dopo = pill_a_schermo()
+    time.sleep(3)
 
-    if not vista_durante:
-        return False, "la pill non era sullo schermo durante la dettatura"
-    if vista_dopo:
-        return False, "la pill e rimasta sullo schermo a dettatura finita"
-    return True, "presente mentre si parla, assente a riposo"
+    a_riposo_dopo = pill_a_schermo()
+    registro = log_da(inizio)
+
+    if not a_riposo_prima:
+        return False, "a riposo la pill non era a schermo: manca l'indicatore di stato"
+    if not durante:
+        return False, "la pill non era a schermo durante la dettatura"
+    if not a_riposo_dopo:
+        return False, "la pill e sparita dopo la dettatura invece di tornare a riposo"
+    if "registrazione avviata" not in registro:
+        return False, "il log non mostra la fase di registrazione"
+
+    return True, "presente a riposo e in dettatura, fasi corrette"
+
+
+def scenario_indicatore_di_prontezza():
+    """L'app deve dire da sola se e pronta a dettare.
+
+    E la domanda a cui prima non si poteva rispondere guardando lo schermo:
+    l'unico modo di scoprire che mancava un permesso era premere fn e non
+    ottenere niente, che dall'esterno e indistinguibile da un guasto."""
+    registro = log_da(0)
+
+    if "stato: pronta" in registro:
+        return True, "l'app dichiara di essere pronta"
+    if "stato: non pronta" in registro:
+        return False, "l'app si dichiara non pronta: controlla permessi e chiave API"
+    return False, "nessuno stato di prontezza pubblicato"
 
 
 def scenario_appunti_intatti():
@@ -253,6 +288,7 @@ SCENARI = {
     "tocco": scenario_tocco_accidentale,
     "rimbalzo": scenario_rimbalzo_del_tasto,
     "pill": scenario_pill_visibile,
+    "prontezza": scenario_indicatore_di_prontezza,
     "appunti": scenario_appunti_intatti,
 }
 

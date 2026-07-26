@@ -14,7 +14,6 @@ const body = document.body;
 const bars = Array.from(document.querySelectorAll("#bars .bar"));
 const timerEl = document.getElementById("timer");
 const labelEl = document.getElementById("label");
-const barsEl = document.getElementById("bars");
 
 /// Ogni barra tiene la propria altezza smorzata. Disegnare il livello grezzo
 /// darebbe una forma d'onda che sfarfalla: la voce ha micro pause continue che
@@ -84,49 +83,35 @@ function stopDrawing() {
   }
 }
 
+/// Cosa mostrare, per fase. Quali pezzi siano visibili lo decide il CSS a
+/// partire da data-phase: qui si scrivono solo i valori che cambiano.
 function render(state) {
   const phase = state?.phase ?? "idle";
   body.dataset.phase = phase;
 
   if (phase === "recording") {
     level = typeof state.level === "number" ? state.level : 0;
-    barsEl.classList.remove("hidden");
-    labelEl.classList.add("hidden");
-    timerEl.classList.remove("hidden");
     timerEl.textContent = formatElapsed(state.elapsedMs ?? 0);
     startDrawing();
     return;
   }
 
+  // Fuori dalla registrazione le barre non seguono piu niente di reale: fermare
+  // il ciclo di disegno significa che a riposo la pill non consuma nulla, ed e
+  // lo stato in cui passa quasi tutto il tempo.
   stopDrawing();
 
-  if (phase === "working") {
-    barsEl.classList.remove("hidden");
-    timerEl.classList.add("hidden");
-    labelEl.classList.add("hidden");
-    return;
-  }
-
   if (phase === "error") {
-    barsEl.classList.add("hidden");
-    timerEl.classList.add("hidden");
-    labelEl.classList.remove("hidden");
     labelEl.textContent = state.message || "Qualcosa non ha funzionato.";
     return;
   }
 
   if (phase === "done") {
-    barsEl.classList.add("hidden");
-    timerEl.classList.add("hidden");
-    labelEl.classList.remove("hidden");
     labelEl.textContent = "Fatto";
-    return;
   }
 
-  // A riposo: la finestra viene nascosta dal lato nativo, qui si azzera e basta.
-  barsEl.classList.add("hidden");
-  timerEl.classList.add("hidden");
-  labelEl.classList.add("hidden");
+  // "idle" e "notReady" non hanno niente da scrivere: la differenza fra le due
+  // e tutta nel pallino, e la fa il CSS.
 }
 
 listen("pill-state", (event) => render(event.payload));
