@@ -231,6 +231,49 @@ Scenari che devono passare, tutti senza supervisione:
 
 I risultati vanno riportati come sono, comprese le prove fallite.
 
+### 5.1 Risultati, 26 luglio 2026
+
+Batteria completa, `python3 prove.py`:
+
+| scenario | esito |
+| --- | --- |
+| dettatura singola | 88 caratteri inseriti nel bersaglio |
+| quattro consecutive | 4 su 4 |
+| dettatura dopo un errore | errore assorbito, poi 88 caratteri |
+| tocco accidentale | nessun inserimento, come previsto |
+| rimbalzo del tasto a metà frase | dettatura integra |
+| pill a schermo | presente mentre si parla, assente a riposo |
+| appunti dell'utente | sentinella intatta |
+
+Prova di resistenza, dieci cicli alternando voce e silenzio: **10 su 10**. È il
+regime in cui la versione precedente si bloccava dopo due dettature.
+
+Tempi misurati sul percorso reale: trascrizione in circa 700 ms, inserimento
+subito dopo. Sotto l'obiettivo dichiarato da Wispr Flow, che è 700 ms al
+novantanovesimo percentile.
+
+**Un falso allarme che vale la pena registrare.** Una esecuzione ha dato 5 su 7.
+La causa non era nel codice: il volume di sistema era stato abbassato, e le
+prove riproducono l'audio dagli altoparlanti perché il microfono lo senta. A
+volume basso il rilevamento del parlato non sente niente e scarta la
+registrazione, che è il comportamento giusto. Rialzato il volume, di nuovo 7 su
+7. Vale come promemoria sul banco di prova stesso: dipende da una condizione
+esterna che non controlla, e quando fallisce va guardata per prima.
+
+### 5.2 Nota sulla compilazione
+
+Durante la sessione Xcode ha cominciato a rifiutare la compilazione chiedendo
+l'accettazione della licenza, cosa che richiede la password dell'utente. La
+build funziona indirizzandola ai Command Line Tools:
+
+```bash
+export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+npx tauri build --bundles app
+```
+
+In alternativa, una volta sola: `sudo xcodebuild -license accept`.
+
 ---
 
 ## 6. Cosa si salva del codice attuale
