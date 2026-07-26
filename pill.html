@@ -15,8 +15,8 @@
         height: 100%;
         background: transparent;
         overflow: hidden;
-        /* La finestra è più grande della pill e non intercetta il mouse, ma
-           tanto vale essere espliciti anche qui. */
+        /* Solo la pill riceve il mouse. La finestra si stringe attorno a lei, ma
+           il margine che resta non deve rubare click a quello che c'è sotto. */
         pointer-events: none;
         -webkit-user-select: none;
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
@@ -32,6 +32,10 @@
       }
 
       .pill {
+        /* L'unico elemento che riceve il mouse: si afferra e si sposta.
+           Il resto della finestra non ha niente da intercettare. */
+        pointer-events: auto;
+        cursor: grab;
         display: flex;
         align-items: center;
         gap: 9px;
@@ -167,6 +171,11 @@
         color: rgba(255, 255, 255, 0.5);
       }
 
+      .pill:active { cursor: grabbing; }
+
+      /* I figli non devono rubare il trascinamento all'elemento che lo gestisce. */
+      .pill > * { pointer-events: none; }
+
       @media (prefers-reduced-motion: reduce) {
         .pill, .dot, .bars, .collassabile { transition: none; }
         body[data-phase="working"] .bar { animation: none; height: 9px; }
@@ -175,7 +184,7 @@
     </style>
   </head>
   <body data-phase="idle">
-    <div class="pill">
+    <div class="pill" data-tauri-drag-region>
       <span class="dot"></span>
       <div class="bars" id="bars">
         <span class="bar"></span><span class="bar"></span><span class="bar"></span>

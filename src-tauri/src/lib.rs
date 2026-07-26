@@ -189,6 +189,29 @@ pub fn run() {
                 log_debug(format!("pill non creata: {error}"));
             }
 
+            // La pill si trascina, e dove la lascia l'utente ci deve restare
+            // anche dopo un riavvio. Quello che si sposta e la finestra, ma
+            // quello che l'utente vuole ritrovare al suo posto e la pill, che
+            // dentro la finestra sta al centro e cambia misura a ogni fase:
+            // percio si ricorda il centro, non l'angolo.
+            #[cfg(target_os = "macos")]
+            if let Some(pill) = app.get_webview_window(overlay::WINDOW_LABEL) {
+                let handle = app.handle().clone();
+                pill.on_window_event(move |event| {
+                    if !matches!(event, tauri::WindowEvent::Moved(_)) {
+                        return;
+                    }
+
+                    if !overlay::move_is_from_user() {
+                        return;
+                    }
+
+                    if let Some(anchor) = overlay::current_anchor(&handle) {
+                        overlay::save_anchor(&handle, anchor);
+                    }
+                });
+            }
+
             #[cfg(target_os = "macos")]
             {
                 use crate::macos::permissions::{self, PermissionState};

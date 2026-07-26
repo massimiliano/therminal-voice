@@ -25,9 +25,6 @@ LOG = Path.home() / "Library/Logs/com.therminal.voice/therminal-voice-debug.log"
 BERSAGLIO_OUT = Path("/tmp/bersaglio.txt")
 AUDIO = [QUI / "prova1.aiff", QUI / "prova2.aiff"]
 
-# Misura della finestra ospite della pill, in punti logici.
-PILL_W, PILL_H = 420, 132
-
 VERDE = "\033[32m"; ROSSO = "\033[31m"; GIALLO = "\033[33m"; GRIGIO = "\033[90m"; FINE = "\033[0m"
 
 
@@ -72,11 +69,11 @@ def pill_a_schermo():
     for riga in out.splitlines():
         if "owner=Therminal" not in riga:
             continue
-        larghezza = re.search(r'"Width": (\d+)', riga)
-        altezza = re.search(r'"Height": (\d+)', riga)
-        if not larghezza or not altezza:
-            continue
-        if abs(int(larghezza.group(1)) - PILL_W) <= 4 and abs(int(altezza.group(1)) - PILL_H) <= 4:
+        # Il nome distingue la pill dalla finestra impostazioni, che appartiene
+        # alla stessa app. Prima il riconoscimento era sulla misura, e si e
+        # rotto appena la finestra ha cominciato a stringersi attorno al
+        # contenuto: la prova falliva mentre l'app funzionava.
+        if 'name="Therminal Voice"' in riga:
             return True
     return False
 

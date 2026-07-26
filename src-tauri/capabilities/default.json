@@ -2,9 +2,14 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Permessi per la finestra impostazioni e per la pill.",
-  "windows": ["settings", "pill"],
+  "windows": [
+    "settings",
+    "pill"
+  ],
   "permissions": [
     "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:deny-internal-toggle-maximize",
     "core:window:allow-set-position",
     "core:window:allow-set-size",
     "core:window:allow-show",
