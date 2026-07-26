@@ -1,0 +1,482 @@
+//! Il ciclo di vita della dettatura, in un thread solo.
+//!
+//! Prima questo stato viveva in sei copie: due in Rust, tre in React, una nel
+//! payload della pill. Sei copie sono quindici coppie che possono divergere, e
+//! ogni guasto visto finora e stato il disallineamento di una di quelle coppie.
+//! Correggerne una non riduceva la probabilita della successiva.
+//!
+//! Qui la fase esiste una volta sola, dentro `Stage`, e la possiede questo
+//! thread. Tutto il resto, tasti, annullamenti, fine della pipeline, arriva come
+//! comando su un canale e viene servito in ordine. Due cose che prima potevano
+//! incrociarsi ora si mettono in fila, e la classe di guasti sparisce invece di
+//! essere riparata un caso alla volta.
+//!
+//! La UI non partecipa: riceve fotogrammi di stato e li disegna.
+
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, RecvTimeoutError, Sender},
+        OnceLock,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use tauri::AppHandle;
+
+use crate::{config, groq, history, logger::log_debug, overlay};
+
+/// Due pressioni piu ravvicinate di cosi sono un rimbalzo del contatto, non due
+/// gesti. Senza questa soglia un rimbalzo apre e chiude una dettatura a vuoto.
+const PRESS_DEBOUNCE: Duration = Duration::from_millis(30);
+
+/// Un rilascio piu breve di cosi, seguito da una nuova pressione, e ancora lo
+/// stesso gesto: capita di allentare il dito a meta frase. Il rilascio viene
+/// differito e annullato se il tasto torna giu, cosi la dettatura non si spezza.
+const RELEASE_GRACE: Duration = Duration::from_millis(50);
+
+/// Quanto resta visibile un errore prima di tornare a riposo.
+///
+/// Il tempo lo tiene il coordinatore, non un timer nella webview. Un timer
+/// esterno non sa cosa sta succedendo quando scade, ed e esattamente cosi che
+/// l'errore di una dettatura finiva per troncare quella dopo.
+const ERROR_DISPLAY: Duration = Duration::from_millis(2600);
+
+/// Quanto resta visibile la conferma di riuscita.
+const DONE_DISPLAY: Duration = Duration::from_millis(900);
+
+/// Oltre questo tempo la pipeline e considerata persa e si torna a riposo.
+///
+/// Non dovrebbe mai scattare. Esiste perche un'app che si blocca per sempre e
+/// molto peggio di una che perde una frase, e questa app si e gia bloccata.
+const PIPELINE_WATCHDOG: Duration = Duration::from_secs(45);
+
+/// Sotto questa durata il gesto e stato un tocco, non una dettatura.
+const MIN_RECORDING: Duration = Duration::from_millis(350);
+
+static SENDER: OnceLock<Sender<Command>> = OnceLock::new();
+static LEVEL_TICKER_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Numero di serie della dettatura corrente.
+///
+/// La pipeline lavora su un altro thread e puo metterci qualche secondo. Se nel
+/// frattempo l'utente annulla, o comincia una dettatura nuova, il testo vecchio
+/// non deve piu apparire: arriverebbe con secondi di ritardo, in un campo che
+/// nel frattempo e cambiato. La pipeline si porta dietro il numero con cui e
+/// partita e si ferma da sola se non e piu quello corrente.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Cosa puo succedere alla dettatura. Ogni ingresso del sistema diventa uno di
+/// questi, e vengono serviti uno alla volta.
+pub enum Command {
+    /// Il tasto del gesto e stato premuto.
+    GestureDown,
+    /// Il tasto del gesto e stato rilasciato.
+    GestureUp,
+    /// Il gesto va abbandonato: l'utente ha premuto un tasto normale, oppure ha
+    /// cambiato idea.
+    Cancel(&'static str),
+    /// La pipeline ha finito, bene o male.
+    Finished(Outcome),
+}
+
+pub enum Outcome {
+    Inserted { text: String, duration_ms: u64 },
+    Failed(String),
+}
+
+/// La fase, in un posto solo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Idle,
+    Recording,
+    Working,
+    /// Mostra l'esito e torna a riposo da solo.
+    Showing,
+}
+
+pub fn send(command: Command) {
+    if let Some(sender) = SENDER.get() {
+        if sender.send(command).is_err() {
+            log_debug("coordinatore: canale chiuso, comando perso");
+        }
+    }
+}
+
+
+pub fn start(app: AppHandle) {
+    let (tx, rx) = mpsc::channel::<Command>();
+
+    if SENDER.set(tx).is_err() {
+        log_debug("coordinatore gia avviato");
+        return;
+    }
+
+    thread::Builder::new()
+        .name("coordinatore-dettatura".into())
+        .spawn(move || {
+            let mut stage = Stage::Idle;
+            let mut last_press: Option<Instant> = None;
+            let mut pending_release: Option<Instant> = None;
+            let mut stage_deadline: Option<Instant> = None;
+            let mut recording_since: Option<Instant> = None;
+
+            log_debug("coordinatore avviato");
+
+            loop {
+                // Il prossimo risveglio e la scadenza piu vicina fra il rilascio
+                // differito e la fine della fase corrente. Tenerle qui, invece
+                // che in timer sparsi, e cio che impedisce a una scadenza vecchia
+                // di intromettersi in un gesto nuovo.
+                let deadline = match (pending_release, stage_deadline) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+
+                let command = match deadline {
+                    Some(deadline) => {
+                        let wait = deadline.saturating_duration_since(Instant::now());
+                        match rx.recv_timeout(wait) {
+                            Ok(command) => Some(command),
+                            Err(RecvTimeoutError::Timeout) => None,
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                    None => match rx.recv() {
+                        Ok(command) => Some(command),
+                        Err(_) => break,
+                    },
+                };
+
+                let Some(command) = command else {
+                    // Nessun comando: e scaduto qualcosa.
+                    let now = Instant::now();
+
+                    if pending_release.is_some_and(|deadline| now >= deadline) {
+                        pending_release = None;
+                        if stage == Stage::Recording {
+                            finish_recording(
+                                &app,
+                                &mut stage,
+                                &mut stage_deadline,
+                                &mut recording_since,
+                            );
+                        }
+                        continue;
+                    }
+
+                    if stage_deadline.is_some_and(|deadline| now >= deadline) {
+                        stage_deadline = None;
+                        match stage {
+                            Stage::Working => {
+                                log_debug("coordinatore: pipeline scaduta, torno a riposo");
+                                GENERATION.fetch_add(1, Ordering::SeqCst);
+                                overlay::publish_error(
+                                    &app,
+                                    "La dettatura ha impiegato troppo tempo.",
+                                );
+                                stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                                stage = Stage::Showing;
+                            }
+                            Stage::Showing => {
+                                stage = Stage::Idle;
+                                overlay::publish_idle(&app);
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    continue;
+                };
+
+                match command {
+                    Command::GestureDown => {
+                        // Il tasto e tornato giu mentre il rilascio era ancora in
+                        // sospeso: era la stessa dettatura, non una nuova.
+                        if pending_release.take().is_some() {
+                            log_debug("coordinatore: rilascio annullato, il gesto continua");
+                            continue;
+                        }
+
+                        let now = Instant::now();
+                        if last_press.is_some_and(|last| now.duration_since(last) < PRESS_DEBOUNCE) {
+                            log_debug("coordinatore: pressione troppo ravvicinata, ignorata");
+                            continue;
+                        }
+                        last_press = Some(now);
+
+                        match stage {
+                            Stage::Idle | Stage::Showing => {
+                                // Una nuova dettatura chiude il discorso con
+                                // l'esito precedente: la scadenza di quello non
+                                // deve piu poter toccare niente.
+                                stage_deadline = None;
+
+                                match crate::macos::audio::start_capture() {
+                                    Ok(()) => {
+                                        // Una dettatura nuova rende superata
+                                        // qualunque pipeline ancora in volo.
+                                        GENERATION.fetch_add(1, Ordering::SeqCst);
+                                        stage = Stage::Recording;
+                                        recording_since = Some(Instant::now());
+                                        start_level_ticker(app.clone());
+                                        overlay::publish_recording(&app, 0);
+                                        log_debug("coordinatore: registrazione avviata");
+                                    }
+                                    Err(error) => {
+                                        log_debug(format!(
+                                            "coordinatore: avvio registrazione fallito: {error}"
+                                        ));
+                                        stage = Stage::Showing;
+                                        overlay::publish_error(&app, &error);
+                                        stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                                    }
+                                }
+                            }
+                            Stage::Recording => {}
+                            Stage::Working => {
+                                log_debug("coordinatore: pressione ignorata, pipeline occupata");
+                            }
+                        }
+                    }
+
+                    Command::GestureUp => {
+                        if stage != Stage::Recording {
+                            continue;
+                        }
+
+                        // Non si chiude subito: un rilascio brevissimo seguito da
+                        // una nuova pressione e ancora lo stesso gesto.
+                        if pending_release.is_none() {
+                            pending_release = Some(Instant::now() + RELEASE_GRACE);
+                        }
+                    }
+
+                    Command::Cancel(reason) => {
+                        pending_release = None;
+
+                        match stage {
+                            Stage::Recording => {
+                                log_debug(format!("coordinatore: dettatura annullata ({reason})"));
+                                stop_level_ticker();
+                                let _ = crate::macos::audio::stop_capture();
+                                recording_since = None;
+                                GENERATION.fetch_add(1, Ordering::SeqCst);
+                                stage = Stage::Idle;
+                                stage_deadline = None;
+                                overlay::publish_idle(&app);
+                            }
+                            Stage::Working => {
+                                // La pipeline non si puo fermare a meta, ma si puo
+                                // impedirle di consegnare: il numero di serie cambia
+                                // e il testo verra scartato invece che incollato in
+                                // un campo che nel frattempo e cambiato.
+                                log_debug(format!(
+                                    "coordinatore: annullata durante l'elaborazione ({reason}), il risultato verra scartato"
+                                ));
+                                GENERATION.fetch_add(1, Ordering::SeqCst);
+                                stage = Stage::Idle;
+                                stage_deadline = None;
+                                overlay::publish_idle(&app);
+                            }
+                            Stage::Showing => {
+                                stage = Stage::Idle;
+                                stage_deadline = None;
+                                overlay::publish_idle(&app);
+                            }
+                            Stage::Idle => {}
+                        }
+                    }
+
+                    Command::Finished(outcome) => {
+                        if stage != Stage::Working {
+                            continue;
+                        }
+
+                        match outcome {
+                            Outcome::Inserted { text, duration_ms } => {
+                                log_debug(format!(
+                                    "coordinatore: inserito, {} caratteri",
+                                    text.chars().count()
+                                ));
+                                history::record(&app, &text, duration_ms);
+                                overlay::publish_done(&app);
+                                stage_deadline = Some(Instant::now() + DONE_DISPLAY);
+                            }
+                            Outcome::Failed(message) => {
+                                log_debug(format!("coordinatore: fallita: {message}"));
+                                overlay::publish_error(&app, &message);
+                                stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                            }
+                        }
+
+                        stage = Stage::Showing;
+                    }
+                }
+            }
+
+            log_debug("coordinatore terminato");
+        })
+        .expect("thread del coordinatore");
+}
+
+/// Chiude la registrazione e consegna il resto alla pipeline.
+fn finish_recording(
+    app: &AppHandle,
+    stage: &mut Stage,
+    stage_deadline: &mut Option<Instant>,
+    recording_since: &mut Option<Instant>,
+) {
+    stop_level_ticker();
+
+    let elapsed = recording_since
+        .take()
+        .map(|start| start.elapsed())
+        .unwrap_or_default();
+
+    let capture = crate::macos::audio::stop_capture();
+
+    if elapsed < MIN_RECORDING {
+        log_debug(format!(
+            "coordinatore: gesto troppo breve ({} ms), scartato",
+            elapsed.as_millis()
+        ));
+        *stage = Stage::Idle;
+        *stage_deadline = None;
+        overlay::publish_idle(app);
+        return;
+    }
+
+    match capture {
+        Ok(result) => {
+            *stage = Stage::Working;
+            *stage_deadline = Some(Instant::now() + PIPELINE_WATCHDOG);
+            overlay::publish_working(app);
+            spawn_pipeline(app.clone(), result.wav, result.duration_ms);
+        }
+        Err(error) => {
+            *stage = Stage::Showing;
+            *stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+            overlay::publish_error(app, &error);
+        }
+    }
+}
+
+/// Trascrive, riscrive, inserisce. Gira fuori dal coordinatore, che deve restare
+/// libero di ricevere comandi mentre questo lavora.
+fn spawn_pipeline(app: AppHandle, wav: Vec<u8>, duration_ms: u64) {
+    let generation = GENERATION.load(Ordering::SeqCst);
+
+    tauri::async_runtime::spawn(async move {
+        // Vero finche questa dettatura e ancora quella che l'utente sta aspettando.
+        let still_wanted = || GENERATION.load(Ordering::SeqCst) == generation;
+
+        let config = config::load(&app);
+
+        if config.api_key.trim().is_empty() {
+            send(Command::Finished(Outcome::Failed(
+                "Manca la chiave API di Groq.".to_string(),
+            )));
+            return;
+        }
+
+        let started = Instant::now();
+
+        let transcript = match groq::transcribe(
+            wav,
+            &config.api_key,
+            &config.whisper_model,
+            &config.language,
+        )
+        .await
+        {
+            Ok(text) => text,
+            Err(error) => {
+                send(Command::Finished(Outcome::Failed(error)));
+                return;
+            }
+        };
+
+        if transcript.trim().is_empty() {
+            send(Command::Finished(Outcome::Failed(
+                "Non ho sentito niente da trascrivere.".to_string(),
+            )));
+            return;
+        }
+
+        log_debug(format!(
+            "pipeline: trascritto in {} ms, {} caratteri",
+            started.elapsed().as_millis(),
+            transcript.chars().count()
+        ));
+
+        let final_text = if config.rewrite_enabled {
+            match groq::rewrite(
+                &transcript,
+                &config.api_key,
+                &config.rewrite_model,
+                &config.rewrite_prompt,
+            )
+            .await
+            {
+                Ok(text) => text,
+                Err(error) => {
+                    // Una riscrittura fallita non deve costare la dettatura:
+                    // meglio il testo grezzo che niente.
+                    log_debug(format!("pipeline: riscrittura fallita, uso il grezzo: {error}"));
+                    transcript.clone()
+                }
+            }
+        } else {
+            transcript.clone()
+        };
+
+        // Ultimo controllo prima di toccare gli appunti e la tastiera dell'utente.
+        // Da qui in poi l'effetto e visibile e non si torna indietro.
+        if !still_wanted() {
+            log_debug("pipeline: dettatura superata, risultato scartato senza incollare");
+            return;
+        }
+
+        match crate::macos::paste::paste_at_cursor(&final_text) {
+            Ok(()) => send(Command::Finished(Outcome::Inserted {
+                text: final_text,
+                duration_ms,
+            })),
+            Err(error) => send(Command::Finished(Outcome::Failed(format!(
+                "{error} Il testo e rimasto negli appunti."
+            )))),
+        }
+    });
+}
+
+/// Manda il livello del microfono alla pill mentre si parla.
+///
+/// Trenta fotogrammi al secondo bastano perche l'animazione sia fluida, e sono
+/// molti meno di quanti ne chiedeva il polling dal lato JavaScript.
+fn start_level_ticker(app: AppHandle) {
+    if LEVEL_TICKER_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    thread::Builder::new()
+        .name("livello-microfono".into())
+        .spawn(move || {
+            let started = Instant::now();
+
+            while LEVEL_TICKER_RUNNING.load(Ordering::SeqCst) {
+                overlay::publish_recording(&app, started.elapsed().as_millis() as u64);
+                thread::sleep(Duration::from_millis(33));
+            }
+        })
+        .expect("thread del livello");
+}
+
+fn stop_level_ticker() {
+    LEVEL_TICKER_RUNNING.store(false, Ordering::SeqCst);
+}
+
+

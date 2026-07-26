@@ -1,15 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop capability for Therminal Voice windows.",
-  "windows": ["settings", "bubble"],
+  "description": "Permessi per la finestra impostazioni e per la pill.",
+  "windows": ["settings", "pill"],
   "permissions": [
     "core:default",
-    "core:webview:allow-create-webview-window",
-    "core:window:allow-create",
     "core:window:allow-set-position",
     "core:window:allow-set-size",
-    "core:window:allow-start-dragging",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-set-focus",
@@ -19,9 +16,6 @@
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled",
-    "global-shortcut:allow-is-registered",
-    "global-shortcut:allow-register",
-    "global-shortcut:allow-unregister",
     {
       "identifier": "http:default",
       "allow": [

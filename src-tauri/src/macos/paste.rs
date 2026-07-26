@@ -54,6 +54,16 @@ const KEY_EVENT_DELAY: Duration = Duration::from_millis(10);
 /// Prima di rimettere a posto gli appunti va lasciato il tempo all'incolla di completarsi.
 const RESTORE_DELAY: Duration = Duration::from_millis(280);
 
+/// Quanto aspettare che l'utente finisca di rilasciare i modificatori.
+///
+/// In una app push-to-talk il momento dell'incolla arriva pochi millisecondi dopo
+/// che l'utente ha lasciato il tasto, e il dito puo ancora essere sul contatto.
+/// Se un modificatore risulta premuto quando l'evento parte, l'incolla non arriva
+/// da nessuna parte, e non lascia traccia: nessun errore, nessun testo. Provato in
+/// laboratorio con fn attaccato all'evento, il testo semplicemente non compare.
+const MODIFIER_WAIT_TIMEOUT: Duration = Duration::from_millis(300);
+const MODIFIER_POLL: Duration = Duration::from_millis(10);
+
 /// Marcano il contenuto come generato da noi, cosi i gestori di appunti non lo
 /// archiviano fra le cose copiate dall'utente.
 const TYPE_TRANSIENT: &str = "org.nspasteboard.TransientType";
@@ -177,7 +187,39 @@ fn clipboard_still_ours(pasteboard: &NSPasteboard, text: &str, session_id: &str)
     }
 }
 
+/// Aspetta che la tastiera sia libera da modificatori, entro un tetto di tempo.
+///
+/// Lo stato viene letto dalla tabella combinata della sessione, cioe da quello che
+/// il sistema crede stia succedendo alla tastiera vera. Se scade il tempo si
+/// procede lo stesso: l'utente potrebbe tenere premuto un modificatore di
+/// proposito, e rinunciare a incollare sarebbe peggio che provarci.
+fn wait_for_modifiers_release() {
+    const UNWANTED: CGEventFlags = CGEventFlags(
+        CGEventFlags::MaskCommand.0
+            | CGEventFlags::MaskControl.0
+            | CGEventFlags::MaskAlternate.0
+            | CGEventFlags::MaskShift.0
+            | CGEventFlags::MaskSecondaryFn.0,
+    );
+
+    let deadline = std::time::Instant::now() + MODIFIER_WAIT_TIMEOUT;
+
+    while std::time::Instant::now() < deadline {
+        let live = CGEventSource::flags_state(CGEventSourceStateID::CombinedSessionState);
+
+        if live.0 & UNWANTED.0 == 0 {
+            return;
+        }
+
+        thread::sleep(MODIFIER_POLL);
+    }
+
+    log_debug("incolla: modificatori ancora premuti allo scadere dell'attesa, procedo comunque");
+}
+
 fn post_paste_shortcut() -> Result<(), String> {
+    wait_for_modifiers_release();
+
     let source = CGEventSource::new(EVENT_SOURCE_PRIVATE)
         .ok_or_else(|| "sorgente eventi non disponibile".to_string())?;
 

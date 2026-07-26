@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Therminal Voice</title>
+    <style>
+      /* La pill ha il suo documento, non condivide più quello delle impostazioni.
+         Prima lo condivideva, ed ereditava il fondo scuro dell'app: attorno alla
+         pill compariva un rettangolo opaco, mascherato con un attributo sul
+         documento. Un documento a parte toglie il problema invece di coprirlo. */
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+
+      html, body {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        /* La finestra è più grande della pill e non intercetta il mouse, ma
+           tanto vale essere espliciti anche qui. */
+        pointer-events: none;
+        -webkit-user-select: none;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      }
+
+      body {
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        /* Distanza dal fondo della finestra ospite: è questa a decidere dove la
+           pill appare, non l'altezza della finestra. */
+        padding-bottom: 14px;
+      }
+
+      .pill {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 18px;
+
+        /* Superficie scura e compatta, come la barra di Wispr Flow. Il bordo
+           sottile chiaro la stacca dagli sfondi scuri, dove un rettangolo nero
+           su nero sparirebbe. */
+        background: rgba(18, 18, 20, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        -webkit-backdrop-filter: blur(20px) saturate(1.4);
+
+        opacity: 0;
+        transform: translateY(6px) scale(0.94);
+        transition:
+          opacity 160ms cubic-bezier(0.32, 0.72, 0, 1),
+          transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+      }
+
+      body[data-phase]:not([data-phase="idle"]) .pill {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+
+      /* Il pallino di stato: ambra mentre ascolta, è il segnale "sono acceso". */
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #ffa946;
+        flex: none;
+        transition: background 200ms ease;
+      }
+      body[data-phase="working"] .dot { background: rgba(255, 255, 255, 0.45); }
+      body[data-phase="done"]    .dot { background: #4ade80; }
+      body[data-phase="error"]   .dot { background: #f87171; }
+
+      .bars {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        height: 18px;
+      }
+
+      .bar {
+        width: 3px;
+        border-radius: 2px;
+        background: #ffffff;
+        /* L'altezza la scrive JavaScript a ogni fotogramma, quindi qui niente
+           transizione: si sommerebbe allo smorzamento già applicato ai valori e
+           renderebbe la forma d'onda molle e in ritardo sulla voce. */
+        height: 3px;
+      }
+
+      /* In attesa della risposta le barre non rappresentano più niente: al loro
+         posto un'onda che scorre, che dice "sto lavorando" senza fingere di
+         misurare la voce. */
+      body[data-phase="working"] .bar {
+        background: rgba(255, 255, 255, 0.75);
+        animation: pulse 1s ease-in-out infinite;
+      }
+      body[data-phase="working"] .bar:nth-child(2) { animation-delay: 0.1s; }
+      body[data-phase="working"] .bar:nth-child(3) { animation-delay: 0.2s; }
+      body[data-phase="working"] .bar:nth-child(4) { animation-delay: 0.3s; }
+      body[data-phase="working"] .bar:nth-child(5) { animation-delay: 0.4s; }
+
+      @keyframes pulse {
+        0%, 100% { height: 4px; opacity: 0.5; }
+        50%      { height: 14px; opacity: 1; }
+      }
+
+      .label {
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        color: rgba(255, 255, 255, 0.92);
+        white-space: nowrap;
+        max-width: 300px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .timer {
+        font-size: 11px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        color: rgba(255, 255, 255, 0.5);
+      }
+
+      .hidden { display: none; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .pill { transition: none; }
+        body[data-phase="working"] .bar { animation: none; height: 9px; }
+      }
+    </style>
+  </head>
+  <body data-phase="idle">
+    <div class="pill">
+      <span class="dot"></span>
+      <div class="bars" id="bars">
+        <span class="bar"></span><span class="bar"></span><span class="bar"></span>
+        <span class="bar"></span><span class="bar"></span>
+      </div>
+      <span class="timer hidden" id="timer">0:00</span>
+      <span class="label hidden" id="label"></span>
+    </div>
+    <script type="module" src="/src/pill.js"></script>
+  </body>
+</html>

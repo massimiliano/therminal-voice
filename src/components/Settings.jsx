@@ -10,8 +10,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import History from "./History";
 import Stats from "./Stats";
 import UsageAnalytics from "./UsageAnalytics";
-import { useRecorder } from "../hooks/useRecorder";
-import { wavDurationMs } from "../hooks/useNativeRecorder";
 import { useI18n } from "../i18n/useI18n";
 import {
   DEFAULT_SETTINGS_SECTIONS,
@@ -23,13 +21,8 @@ import {
 } from "../lib/constants";
 import { listAudioInputDevices } from "../lib/audioDevices";
 import { formatShortcut, IS_MAC } from "../lib/platform";
-import {
-  ensureBubbleWindow,
-  publishBubbleState,
-  resetBubbleWindowPosition,
-} from "../lib/bubbleWindow";
 import { logDebug } from "../lib/debugLog";
-import { rewrite, transcribe, testGroqConnection } from "../lib/groq";
+import { testGroqConnection } from "../lib/groq";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useStatsStore } from "../stores/statsStore";
 
@@ -304,7 +297,7 @@ function MacPermissions() {
     setBusy(true);
 
     try {
-      await invoke("retry_key_listener");
+      await invoke("retry_gesture");
     } catch (error) {
       logDebug(`Riavvio listener fallito: ${error?.message || String(error)}`);
     } finally {
@@ -446,7 +439,6 @@ function Settings() {
   const setUiLanguage = useSettingsStore((state) => state.setUiLanguage);
   const settingsSections = useSettingsStore((state) => state.settingsSections);
   const toggleSettingsSection = useSettingsStore((state) => state.toggleSettingsSection);
-  const { start, stop, audioLevel, isRecording } = useRecorder(settings.audioInputDeviceId);
   const [showApiKey, setShowApiKey] = useState(false);
   const [testState, setTestState] = useState({ status: "idle", message: "" });
   const [shortcutCaptureTarget, setShortcutCaptureTarget] = useState(null);
@@ -455,6 +447,7 @@ function Settings() {
   const [audioDevicesLoading, setAudioDevicesLoading] = useState(false);
   const [audioDevicesError, setAudioDevicesError] = useState("");
   const [phase, setPhase] = useState("idle");
+  const [audioLevel, setAudioLevel] = useState(0);
   const [errorMessage, setErrorMessage] = useState("");
   const [recordingMs, setRecordingMs] = useState(0);
   const [lastTranscript, setLastTranscript] = useState("");
@@ -462,27 +455,9 @@ function Settings() {
   const [startupEnabled, setStartupEnabled] = useState(false);
   const [startupLoading, setStartupLoading] = useState(false);
   const [startupError, setStartupError] = useState("");
-  const [bubbleResetLoading, setBubbleResetLoading] = useState(false);
-  const [bubbleResetMessage, setBubbleResetMessage] = useState("");
 
-  const errorTimerRef = useRef(null);
-  const recordingStartedAtRef = useRef(null);
-  const recordingTickRef = useRef(null);
-  const phaseRef = useRef("idle");
-  const bubbleEmitTimerRef = useRef(null);
-  const bubbleStateRef = useRef({ phase: "idle", audioLevel: 0, recordingMs: 0 });
-  const settingsRef = useRef({
-    apiKey: settings.apiKey,
-    whisperModel: settings.whisperModel,
-    rewriteModel: settings.rewriteModel,
-    language: settings.language,
-    rewriteEnabled: settings.rewriteEnabled,
-    rewritePrompt: settings.rewritePrompt,
-  });
-  const recorderActionsRef = useRef({ start, stop });
-  const startPendingRef = useRef(false);
-  const stopPendingRef = useRef(false);
-  const cancelPendingRef = useRef(false);
+  // Nessun ref di orchestrazione: la fase la possiede il coordinatore in Rust
+  // e arriva gia decisa. Qui restava solo il modo di andare fuori sincrono.
   const isWindowsRuntime =
     typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("windows");
 
@@ -540,65 +515,9 @@ function Settings() {
     };
   }, []);
 
-  useEffect(() => {
-    logDebug("Settings mounted");
-    ensureBubbleWindow().catch((error) => {
-      logDebug(`Bubble window initialization failed: ${error?.message || String(error)}`);
-    });
-
-    return () => {
-      logDebug("Settings unmounted");
-      window.clearTimeout(errorTimerRef.current);
-      window.clearTimeout(bubbleEmitTimerRef.current);
-      bubbleEmitTimerRef.current = null;
-      if (recordingTickRef.current) {
-        window.clearInterval(recordingTickRef.current);
-        recordingTickRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    phaseRef.current = phase;
-    logDebug(`Settings phase=${phase}`);
-  }, [phase]);
-
-  useEffect(() => {
-    bubbleStateRef.current = {
-      phase,
-      audioLevel,
-      recordingMs,
-      message: phase === "error" ? errorMessage : "",
-    };
-  }, [audioLevel, errorMessage, phase, recordingMs]);
-
-  // La fase decide se la pill debba comparire o sparire: va pubblicata subito e
-  // sempre. Mescolarla con gli aggiornamenti del livello audio la esponeva al loro
-  // throttling, e bastava che un cambio venisse assorbito perche la pill smettesse
-  // di mostrarsi per tutte le dettature successive.
-  useEffect(() => {
-    window.clearTimeout(bubbleEmitTimerRef.current);
-    bubbleEmitTimerRef.current = null;
-
-    publishBubbleState(bubbleStateRef.current).catch((error) => {
-      logDebug(`Bubble publish failed: ${error?.message || String(error)}`);
-    });
-  }, [errorMessage, phase]);
-
-  // Il livello audio invece cambia a ogni frame: qui il throttling serve, e perdere
-  // un aggiornamento significa solo una barra ferma per quaranta millesimi.
-  useEffect(() => {
-    if (phase !== "recording" || bubbleEmitTimerRef.current) {
-      return;
-    }
-
-    bubbleEmitTimerRef.current = window.setTimeout(() => {
-      bubbleEmitTimerRef.current = null;
-      publishBubbleState(bubbleStateRef.current).catch((error) => {
-        logDebug(`Bubble publish failed: ${error?.message || String(error)}`);
-      });
-    }, 40);
-  }, [audioLevel, phase, recordingMs]);
+  // La pill non si crea piu da qui: nasce all'avvio come NSPanel nativo e vive
+  // quanto l'app. Crearla dalla finestra impostazioni significava che esisteva
+  // solo se quella finestra era stata aperta almeno una volta.
 
   useEffect(() => {
     settingsRef.current = {
@@ -618,365 +537,36 @@ function Settings() {
     settings.rewritePrompt,
   ]);
 
+  // Unico collegamento con la dettatura, e va in una sola direzione: il
+  // coordinatore in Rust dice in che fase siamo, questa schermata lo mostra.
+  // Prima qui viveva l'intera pipeline, dentro una finestra che durante l'uso
+  // normale e chiusa, e che macOS sospende dopo pochi secondi di invisibilita.
   useEffect(() => {
-    recorderActionsRef.current = { start, stop };
-  }, [start, stop]);
-
-  useEffect(() => {
-    if (phase !== "recording") {
-      if (recordingTickRef.current) {
-        window.clearInterval(recordingTickRef.current);
-        recordingTickRef.current = null;
-      }
-      if (phase === "idle") {
-        setRecordingMs(0);
-      }
-      return;
-    }
-
-    const tick = () => {
-      if (!recordingStartedAtRef.current) {
-        return;
-      }
-
-      const elapsed = Date.now() - recordingStartedAtRef.current;
-      setRecordingMs(elapsed);
-
-      // Rete di sicurezza: se il rilascio del tasto va perso, senza questo la
-      // registrazione resta aperta per sempre e l'app sembra bloccata.
-      if (elapsed > MAX_RECORDING_MS) {
-        logDebug("Registrazione chiusa d'ufficio: durata massima superata");
-        void requestRecordingStopRef.current();
-      }
-    };
-
-    tick();
-    recordingTickRef.current = window.setInterval(tick, 200);
-
-    return () => {
-      if (recordingTickRef.current) {
-        window.clearInterval(recordingTickRef.current);
-        recordingTickRef.current = null;
-      }
-    };
-  }, [phase]);
-
-  const showError = useCallback(async (message) => {
-    logDebug(`Settings showError: ${message}`);
-    setErrorMessage(message);
-    setLastPipelineMessage(message);
-    setPhase("error");
-
-    window.clearTimeout(errorTimerRef.current);
-    errorTimerRef.current = window.setTimeout(() => {
-      errorTimerRef.current = null;
-
-      // Solo se l'errore e ancora quello che stiamo mostrando. Senza questo
-      // controllo il timer di un errore vecchio interrompe la dettatura appena
-      // iniziata, tre secondi dopo, mentre l'utente sta ancora parlando: la fase
-      // torna a "idle" e il rilascio del tasto viene poi ignorato.
-      if (phaseRef.current === "error") {
-        setPhase("idle");
-      }
-    }, ERROR_DISPLAY_MS);
-  }, []);
-
-  const handleRecordingStop = useCallback(async () => {
-    try {
-      const recordingDurationMs = Math.max(0, Date.now() - (recordingStartedAtRef.current ?? Date.now()));
-      logDebug(`Settings handleRecordingStop started durationMs=${recordingDurationMs}`);
-      setPhase("transcribing");
-      setLastPipelineMessage("");
-
-      let audioBlob;
-
-      try {
-        audioBlob = await recorderActionsRef.current.stop();
-      } catch (error) {
-        if (error?.message === "SILENCE") {
-          throw new Error(t("errors.noSpeech"));
-        }
-
-        throw error;
-      }
-
-      logDebug(`Settings audio blob ready size=${audioBlob.size}`);
-
-      // Con la registrazione nativa la durata vera sta nel file: il cronometro
-      // dell'interfaccia puo sbagliare, perche una finestra nascosta viene rallentata.
-      const capturedMs =
-        audioBlob.type === "audio/wav" ? wavDurationMs(audioBlob.size) : recordingDurationMs;
-
-      // Un tocco al gesto invece di una tenuta produce un file senza campioni utili, e
-      // l'API risponde "could not process file". Meglio dirlo qui, con parole utili,
-      // che far viaggiare un file inutile e mostrare l'errore del server.
-      if (capturedMs < MIN_RECORDING_MS || audioBlob.size < MIN_AUDIO_BYTES) {
-        logDebug(
-          `Settings registrazione troppo breve: durata=${Math.round(capturedMs)}ms size=${audioBlob.size}`,
-        );
-        throw new Error(t("errors.recordingTooShort"));
-      }
-
-      const currentSettings = settingsRef.current;
-
-      if (!currentSettings.apiKey.trim()) {
-        throw new Error(t("errors.missingApiKey"));
-      }
-
-      const transcriptionStartedAt = performance.now();
-      const transcription = await transcribe(
-        audioBlob,
-        currentSettings.apiKey.trim(),
-        currentSettings.whisperModel,
-        currentSettings.language,
-      );
-      const transcriptionMs = Math.round(performance.now() - transcriptionStartedAt);
-      logDebug(
-        `Settings transcribe success ms=${transcriptionMs} textLength=${transcription.text?.length ?? 0}`,
-      );
-
-      let finalText = transcription.text?.trim() || "";
-      let rewriteMs = 0;
-
-      if (!finalText) {
-        throw new Error(t("errors.noSpeech"));
-      }
-
-      if (currentSettings.rewriteEnabled) {
-        setPhase("rewriting");
-        const rewriteStartedAt = performance.now();
-        finalText = await rewrite(
-          finalText,
-          currentSettings.apiKey.trim(),
-          currentSettings.rewriteModel,
-          currentSettings.rewritePrompt,
-        );
-        rewriteMs = Math.round(performance.now() - rewriteStartedAt);
-        logDebug(`Settings rewrite success ms=${rewriteMs} textLength=${finalText?.length ?? 0}`);
-      }
-
-      finalText = finalText.trim();
-
-      if (!finalText) {
-        throw new Error(t("errors.emptyTranscription"));
-      }
-
-      setLastTranscript(finalText);
-      setPhase("pasting");
-      setLastPipelineMessage("");
-      await invoke("set_and_paste", { text: finalText });
-      // Le statistiche le ricalcola il backend dallo storico ed emette stats-updated.
-      await invoke("save_history_entry", {
-        payload: {
-          text: finalText,
-          wordCount: finalText.split(/\s+/).filter(Boolean).length,
-          recordingMs:
-            transcription.duration > 0
-              ? Math.round(transcription.duration * 1000)
-              : recordingDurationMs,
-          rewriteMs,
-          transcriptionMs,
-        },
-      }).catch(() => null);
-
-      setLastPipelineMessage(
-        settings.uiLanguage === "it" ? "Trascrizione completata." : "Transcription completed.",
-      );
-      setPhase("idle");
-      logDebug("Settings handleRecordingStop completed successfully");
-    } catch (error) {
-      await invoke("restore_clipboard").catch(() => null);
-      logDebug(`Settings handleRecordingStop failed: ${error?.message || String(error)}`);
-      await showError(error.message || t("errors.processingFailed"));
-    } finally {
-      recordingStartedAtRef.current = null;
-    }
-  }, [settings.uiLanguage, showError, t]);
-
-  const handleRecordingStart = useCallback(async () => {
-    // La condizione guarda solo la fase e l'avvio in corso. Includere anche lo stato
-    // interno del registratore sembrava piu prudente ed era il contrario: bastava che
-    // quel valore restasse indietro una volta perche ogni dettatura successiva venisse
-    // rifiutata, senza che nulla lo dicesse all'utente.
-    if (ACTIVE_PHASES.has(phaseRef.current) || startPendingRef.current) {
-      logDebug(
-        `Settings recording start ignored because workflow is already active (fase ${phaseRef.current})`,
-      );
-      return;
-    }
-
-    startPendingRef.current = true;
-    stopPendingRef.current = false;
-    cancelPendingRef.current = false;
-    // Una nuova dettatura chiude il discorso con l'errore precedente: lasciare vivo
-    // quel timer significa vederselo arrivare addosso a meta frase.
-    window.clearTimeout(errorTimerRef.current);
-    errorTimerRef.current = null;
-    setPhase("starting");
-    setErrorMessage("");
-    setLastPipelineMessage("");
-
-    try {
-      await invoke("save_clipboard");
-      logDebug("Settings clipboard saved before recording");
-      await recorderActionsRef.current.start();
-      recordingStartedAtRef.current = Date.now();
-      setPhase("recording");
-      logDebug("Settings frontend recording phase entered");
-
-      // L'annullamento ha la precedenza: se e arrivato mentre partivamo, quell'audio
-      // non va trascritto anche se nel frattempo e arrivato pure uno stop.
-      if (cancelPendingRef.current) {
-        cancelPendingRef.current = false;
-        stopPendingRef.current = false;
-        startPendingRef.current = false;
-        logDebug("Settings: annullamento in coda applicato dopo l'avvio");
-        await handleRecordingCancelRef.current();
-      } else if (stopPendingRef.current) {
-        stopPendingRef.current = false;
-        logDebug("Settings stop arrived early, handling pending stop");
-        await handleRecordingStop();
-      }
-    } catch (error) {
-      logDebug(`Settings recording start failed: ${error?.message || String(error)}`);
-      await showError(error.message || t("errors.microphonePermissionDenied"));
-    } finally {
-      startPendingRef.current = false;
-    }
-  }, [handleRecordingStop, isRecording, showError, t]);
-
-  // fn premuto come parte di fn+F1 o fn+backspace non e una dettatura: si butta
-  // l'audio, si ripristina la clipboard e non si chiama nessuna API.
-  const handleRecordingCancel = useCallback(async () => {
-    if (startPendingRef.current) {
-      cancelPendingRef.current = true;
-      logDebug("Annullamento in coda: l'avvio e ancora in corso");
-      return;
-    }
-
-    logDebug(`Registrazione annullata da combinazione di tasti (fase ${phaseRef.current})`);
-
-    // Il registratore va fermato comunque, anche se la fase non e ancora "recording":
-    // uscire di qui lasciandolo acceso lo bloccherebbe per tutte le dettature
-    // successive, ed e un guasto che non da alcun segnale.
-    try {
-      await recorderActionsRef.current.stop();
-    } catch (error) {
-      logDebug(`Stop del recorder in annullamento fallito: ${error?.message || String(error)}`);
-    }
-
-    await invoke("restore_clipboard").catch(() => null);
-    recordingStartedAtRef.current = null;
-    setRecordingMs(0);
-    setPhase("idle");
-  }, []);
-
-  // handleRecordingStart deve poter annullare senza dipendere da handleRecordingCancel,
-  // che a sua volta verrebbe ricreato a ogni cambio di fase.
-  const handleRecordingCancelRef = useRef(handleRecordingCancel);
-  const handleRecordingStartRef = useRef(() => Promise.resolve());
-  const requestRecordingStopRef = useRef(() => Promise.resolve());
-
-  useEffect(() => {
-    handleRecordingCancelRef.current = handleRecordingCancel;
-  }, [handleRecordingCancel]);
-
-  useEffect(() => {
-    handleRecordingStartRef.current = handleRecordingStart;
-  }, [handleRecordingStart]);
-
-  const requestRecordingStop = useCallback(async () => {
-    if (startPendingRef.current) {
-      stopPendingRef.current = true;
-      logDebug("Settings manual stop queued because start is still pending");
-      return;
-    }
-
-    if (phaseRef.current !== "recording") {
-      logDebug(`Settings manual stop ignored because phase=${phaseRef.current}`);
-      return;
-    }
-
-    await handleRecordingStop();
-  }, [handleRecordingStop]);
-
-  useEffect(() => {
-    requestRecordingStopRef.current = requestRecordingStop;
-  }, [requestRecordingStop]);
-
-  useEffect(() => {
+    let unlisten;
     let disposed = false;
-    const cleanupFns = [];
 
-    const addCleanup = (cleanup) => {
-      if (!cleanup) {
-        return;
-      }
-
-      if (disposed) {
-        cleanup();
-        return;
-      }
-
-      cleanupFns.push(cleanup);
-    };
-
-    const bindListeners = async () => {
-      logDebug("Settings binding recording-start and recording-stop listeners");
-      const unlistenStart = await listen("recording-start", async () => {
+    listen("pill-state", (event) => {
+      const state = event.payload ?? {};
+      setPhase(state.phase ?? "idle");
+      setAudioLevel(typeof state.level === "number" ? state.level : 0);
+      setRecordingMs(state.elapsedMs ?? 0);
+      setErrorMessage(state.phase === "error" ? state.message ?? "" : "");
+    })
+      .then((cleanup) => {
         if (disposed) {
+          cleanup();
           return;
         }
-
-        logDebug("Settings recording-start event received");
-        await handleRecordingStartRef.current();
+        unlisten = cleanup;
+      })
+      .catch((error) => {
+        logDebug(`Ascolto dello stato non riuscito: ${error?.message || String(error)}`);
       });
-      addCleanup(unlistenStart);
-
-      const unlistenStop = await listen("recording-stop", async () => {
-        if (disposed) {
-          return;
-        }
-
-        logDebug("Settings recording-stop event received");
-        if (startPendingRef.current) {
-          stopPendingRef.current = true;
-          logDebug("Settings recording-stop queued because start is still pending");
-          return;
-        }
-
-        if (phaseRef.current !== "recording") {
-          logDebug(`Settings recording-stop ignored because phase=${phaseRef.current}`);
-          return;
-        }
-
-        await requestRecordingStopRef.current();
-      });
-      addCleanup(unlistenStop);
-
-      const unlistenCancel = await listen("recording-cancel", async () => {
-        if (disposed) {
-          return;
-        }
-
-        logDebug("Settings recording-cancel event received");
-        await handleRecordingCancelRef.current();
-      });
-      addCleanup(unlistenCancel);
-    };
-
-    bindListeners().catch((error) => {
-      logDebug(`Settings recording listener binding failed: ${error?.message || String(error)}`);
-    });
 
     return () => {
       disposed = true;
-      cleanupFns.forEach((cleanup) => cleanup());
+      unlisten?.();
     };
-    // Nessuna dipendenza: i listener vengono registrati una volta sola e leggono
-    // le callback aggiornate dai ref. Legarli alle funzioni significherebbe
-    // sganciarli e riagganciarli a ogni cambio di fase, cioe proprio mentre la
-    // dettatura e in corso, con il rischio di perdere il rilascio del tasto.
   }, []);
 
   useEffect(() => {
@@ -1150,25 +740,6 @@ function Settings() {
     },
     [setStartShortcut, setStopShortcut],
   );
-
-  const handleBubblePositionReset = useCallback(async () => {
-    if (bubbleResetLoading) {
-      return;
-    }
-
-    setBubbleResetLoading(true);
-    setBubbleResetMessage("");
-
-    try {
-      await resetBubbleWindowPosition();
-      setBubbleResetMessage(t("settings.statuses.bubblePositionReset"));
-    } catch (error) {
-      logDebug(`Bubble position reset failed: ${error?.message || String(error)}`);
-      setBubbleResetMessage(error.message || t("settings.statuses.bubblePositionResetFailed"));
-    } finally {
-      setBubbleResetLoading(false);
-    }
-  }, [bubbleResetLoading, t]);
 
   const selectedMicrophoneLabel =
     audioDevices.find((device) => device.deviceId === settings.audioInputDeviceId)?.label ||
@@ -1587,35 +1158,6 @@ function Settings() {
               </InputShell>
             </div>
 
-            <div className="xl:col-span-12">
-              <div className="vp-card flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                  <p className="text-sm font-semibold text-vp-text">
-                    {t("settings.labels.bubblePosition")}
-                  </p>
-                  <p className="mt-1 text-sm leading-6 text-vp-muted">
-                    {t("settings.labels.bubblePositionDescription")}
-                  </p>
-                  {bubbleResetMessage ? (
-                    <p className="mt-3 text-xs uppercase tracking-[0.2em] text-vp-muted">
-                      {bubbleResetMessage}
-                    </p>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleBubblePositionReset();
-                  }}
-                  disabled={bubbleResetLoading}
-                  className="vp-btn-secondary min-h-[48px] shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {bubbleResetLoading
-                    ? t("common.loadingEllipsis")
-                    : t("settings.actions.resetBubblePosition")}
-                </button>
-              </div>
-            </div>
           </div>
         </Section>
 
@@ -1685,26 +1227,16 @@ function Settings() {
                 <Waveform level={audioLevel} accentClass={phaseMeta.accentClass} phase={phase} />
               </div>
 
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-                <button
-                  type="button"
-                  onClick={() => handleRecordingStart()}
-                  disabled={ACTIVE_PHASES.has(phase)}
-                  className="vp-btn-primary min-h-[52px] w-full lg:flex-1 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {liveCopy.start}
-                </button>
-                <div className="rounded-full border border-vp-border/80 px-3 py-2 font-mono text-sm text-vp-text lg:shrink-0">
+              {/* Niente pulsanti di avvio e stop. Erano una seconda strada per
+                  entrare nella dettatura, in parallelo al gesto, e due strade
+                  che scrivono sullo stesso stato sono esattamente il problema
+                  che questa riscrittura ha tolto di mezzo. Il gesto e uno solo,
+                  e qui si guarda cosa sta facendo. */}
+              <div className="flex items-center gap-3">
+                <div className="rounded-full border border-vp-border/80 px-3 py-2 font-mono text-sm text-vp-text">
                   {phase === "recording" ? formatRecordingTime(recordingMs) : "--:--"}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => requestRecordingStop()}
-                  disabled={phase !== "recording" && !startPendingRef.current}
-                  className="vp-btn-secondary min-h-[52px] w-full lg:flex-1 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {liveCopy.stop}
-                </button>
+                <p className="text-sm text-vp-muted">{liveCopy.shortcutHint}</p>
               </div>
 
               {lastPipelineMessage ? (

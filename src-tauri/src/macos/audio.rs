@@ -350,24 +350,7 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
     })
 }
 
-/// Asincrono e su un thread apposito: la prima volta qui dentro si aspetta che
-/// l'utente risponda alla richiesta del microfono, e bloccare un thread del runtime
-/// significherebbe fermare anche la consegna degli eventi, lasciando la dettatura
-/// appesa a meta.
-#[tauri::command]
-pub async fn start_audio_capture() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(start_capture)
-        .await
-        .map_err(|error| error.to_string())?
-}
 
-/// Restituisce il WAV come binario grezzo. Passarlo come array JSON significherebbe
-/// serializzare centinaia di migliaia di numeri a ogni dettatura, e si sentirebbe.
-#[tauri::command]
-pub fn stop_audio_capture() -> Result<tauri::ipc::Response, String> {
-    let result = stop_capture()?;
-    Ok(tauri::ipc::Response::new(result.wav))
-}
 
 /// Livello corrente per la forma d'onda, gia normalizzato fra 0 e 1.
 #[tauri::command]

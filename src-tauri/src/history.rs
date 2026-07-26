@@ -222,6 +222,31 @@ pub fn list_history_entries() -> Result<Vec<HistoryEntry>, String> {
         .map_err(|error| error.to_string())
 }
 
+/// Registra una dettatura riuscita dal lato nativo.
+///
+/// Il percorso della dettatura non passa piu dalla webview, quindi non puo
+/// nemmeno passare dal comando che la webview usava per scrivere la cronologia.
+/// Un errore qui non deve costare la dettatura: il testo e gia stato inserito,
+/// e perderne la traccia e molto meno grave che far vedere un errore.
+pub fn record(app: &AppHandle, text: &str, recording_ms: u64) {
+    let word_count = text.split_whitespace().count() as i64;
+
+    let result = save_history_entry(
+        app.clone(),
+        SaveHistoryEntryPayload {
+            text: text.to_string(),
+            word_count,
+            recording_ms: recording_ms as i64,
+            rewrite_ms: 0,
+            transcription_ms: 0,
+        },
+    );
+
+    if let Err(error) = result {
+        crate::logger::log_debug(format!("cronologia non salvata: {error}"));
+    }
+}
+
 #[tauri::command]
 pub fn save_history_entry(
     app: AppHandle,

@@ -62,9 +62,17 @@ impl ModifierFlags {
 pub enum TapEvent {
     /// I modificatori sono cambiati: contiene lo stato completo, non il delta.
     Modifiers(ModifierFlags),
-    /// Un tasto normale e stato premuto. Serve a distinguere "fn tenuto per dettare"
-    /// da "fn premuto come parte di fn+F1 o fn+backspace", che deve annullare il gesto.
-    KeyDown,
+    /// Un tasto normale e stato premuto, con lo stato dei modificatori in quel
+    /// momento. Serve a due cose: distinguere "fn tenuto per dettare" da "fn
+    /// premuto come parte di fn+F1", e riallineare lo stato che teniamo con
+    /// quello vero del sistema.
+    KeyDown(ModifierFlags),
+    /// Il sistema ha sospeso il tap e lo abbiamo riacceso.
+    ///
+    /// Va detto a voce alta, non assorbito in silenzio: se la sospensione capita
+    /// mentre l'utente tiene premuto fn, il rilascio non lo vedremo mai, e senza
+    /// questo avviso la dettatura resterebbe aperta per sempre.
+    Interrupted,
 }
 
 type TapHandler = Box<dyn Fn(TapEvent) + Send + Sync + 'static>;
@@ -108,6 +116,7 @@ unsafe extern "C-unwind" fn tap_callback(
         if let Some(port) = context.mach_port {
             unsafe { CGEvent::tap_enable(port.as_ref(), true) };
         }
+        (context.handler)(TapEvent::Interrupted);
         return event_ptr;
     }
 
@@ -123,7 +132,10 @@ unsafe extern "C-unwind" fn tap_callback(
             let flags = unsafe { CGEvent::flags(Some(event.as_ref())) };
             (context.handler)(TapEvent::Modifiers(ModifierFlags::from_event_flags(flags)));
         }
-        CGEventType::KeyDown => (context.handler)(TapEvent::KeyDown),
+        CGEventType::KeyDown => {
+            let flags = unsafe { CGEvent::flags(Some(event.as_ref())) };
+            (context.handler)(TapEvent::KeyDown(ModifierFlags::from_event_flags(flags)));
+        }
         _ => {}
     }
 
