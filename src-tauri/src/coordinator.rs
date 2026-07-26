@@ -66,10 +66,14 @@ static PIPELINE_IDLE: AtomicBool = AtomicBool::new(true);
 /// Numero di serie della dettatura corrente.
 ///
 /// La pipeline lavora su un altro thread e puo metterci qualche secondo. Se nel
-/// frattempo l'utente annulla, o comincia una dettatura nuova, il testo vecchio
-/// non deve piu apparire: arriverebbe con secondi di ritardo, in un campo che
-/// nel frattempo e cambiato. La pipeline si porta dietro il numero con cui e
-/// partita e si ferma da sola se non e piu quello corrente.
+/// frattempo l'utente **annulla**, il testo vecchio non deve piu apparire:
+/// arriverebbe con secondi di ritardo, in un campo che nel frattempo e cambiato.
+/// La pipeline si porta dietro il numero con cui e partita e si ferma da sola se
+/// non e piu quello corrente.
+///
+/// Cominciare una dettatura nuova invece **non** cambia il numero. Le due sono
+/// indipendenti da quando l'audio e chiuso, e la precedente l'utente l'ha voluta:
+/// buttarla via solo perche ha ripreso a parlare sarebbe perdere il suo lavoro.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Cosa puo succedere alla dettatura. Ogni ingresso del sistema diventa uno di
@@ -280,7 +284,14 @@ pub fn start(app: AppHandle) {
                         last_press = Some(now);
 
                         match stage {
-                            Stage::Idle | Stage::Showing => {
+                            // Anche mentre la precedente sta ancora elaborando.
+                            // Rifiutare il gesto era una scelta prudente e
+                            // sbagliata: la pipeline dura mezzo secondo, ma chi
+                            // ricomincia subito a parlare non riceveva niente e
+                            // non aveva modo di capire perche. Le due dettature
+                            // sono indipendenti da quando l'audio e chiuso, e
+                            // possono benissimo correre in parallelo.
+                            Stage::Idle | Stage::Showing | Stage::Working => {
                                 // Una nuova dettatura chiude il discorso con
                                 // l'esito precedente: la scadenza di quello non
                                 // deve piu poter toccare niente.
@@ -288,9 +299,13 @@ pub fn start(app: AppHandle) {
 
                                 match crate::macos::audio::start_capture() {
                                     Ok(()) => {
-                                        // Una dettatura nuova rende superata
-                                        // qualunque pipeline ancora in volo.
-                                        GENERATION.fetch_add(1, Ordering::SeqCst);
+                                        // Nessun cambio di numero di serie: la
+                                        // pipeline in volo appartiene a una
+                                        // dettatura che l'utente ha voluto e
+                                        // deve arrivare a destinazione. Il
+                                        // numero cambia solo quando si annulla,
+                                        // che e l'unico caso in cui il testo
+                                        // vecchio non va piu consegnato.
                                         stage = Stage::Recording;
                                         recording_since = Some(Instant::now());
                                         start_level_ticker(app.clone());
@@ -308,9 +323,6 @@ pub fn start(app: AppHandle) {
                                 }
                             }
                             Stage::Recording => {}
-                            Stage::Working => {
-                                log_debug("coordinatore: pressione ignorata, pipeline occupata");
-                            }
                         }
                     }
 
@@ -363,9 +375,11 @@ pub fn start(app: AppHandle) {
                     }
 
                     Command::Finished(outcome) => {
-                        if stage != Stage::Working {
-                            continue;
-                        }
+                        // La pill mostra l'esito solo se l'utente sta ancora
+                        // aspettando questo. Se ha gia ricominciato a parlare,
+                        // interromperlo per dirgli com'e andata la precedente
+                        // sarebbe peggio che tacere.
+                        let da_mostrare = stage == Stage::Working;
 
                         match outcome {
                             Outcome::Inserted { text, duration_ms } => {
@@ -373,18 +387,29 @@ pub fn start(app: AppHandle) {
                                     "coordinatore: inserito, {} caratteri",
                                     text.chars().count()
                                 ));
+                                // La cronologia si scrive sempre: la dettatura e
+                                // riuscita, e questo non dipende da cosa sta
+                                // facendo l'utente adesso.
                                 history::record(&app, &text, duration_ms);
-                                overlay::publish_done(&app);
-                                stage_deadline = Some(Instant::now() + DONE_DISPLAY);
+
+                                if da_mostrare {
+                                    overlay::publish_done(&app);
+                                    stage_deadline = Some(Instant::now() + DONE_DISPLAY);
+                                }
                             }
                             Outcome::Failed(message) => {
                                 log_debug(format!("coordinatore: fallita: {message}"));
-                                overlay::publish_error(&app, &message);
-                                stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+
+                                if da_mostrare {
+                                    overlay::publish_error(&app, &message);
+                                    stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                                }
                             }
                         }
 
-                        stage = Stage::Showing;
+                        if da_mostrare {
+                            stage = Stage::Showing;
+                        }
                     }
                 }
             }
