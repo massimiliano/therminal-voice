@@ -222,6 +222,25 @@ pub fn list_history_entries() -> Result<Vec<HistoryEntry>, String> {
         .map_err(|error| error.to_string())
 }
 
+/// L'ultima dettatura riuscita, se esiste.
+///
+/// Serve al ripescaggio: capita di dettare con il cursore nel posto sbagliato, e
+/// il testo finisce da qualche parte che non era quella voluta. Senza un modo di
+/// riaverlo l'unica strada e aprire le impostazioni e cercarlo a mano, che e
+/// molta strada per rimediare a mezzo secondo di disattenzione.
+pub fn last_text() -> Option<String> {
+    let connection = open_connection().ok()?;
+
+    connection
+        .query_row(
+            "SELECT text FROM history_entries ORDER BY created_at DESC LIMIT 1",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .filter(|testo| !testo.trim().is_empty())
+}
+
 /// Registra una dettatura riuscita dal lato nativo.
 ///
 /// Il percorso della dettatura non passa piu dalla webview, quindi non puo

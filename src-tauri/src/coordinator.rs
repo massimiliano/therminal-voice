@@ -88,6 +88,12 @@ pub enum Command {
     Cancel(&'static str),
     /// La pipeline ha finito, bene o male.
     Finished(Outcome),
+    /// Rimetti l'ultima dettatura dove sta il cursore adesso.
+    ///
+    /// Passa dal canale come tutto il resto: cosi non puo incrociarsi con una
+    /// dettatura in corso, che e esattamente il genere di incrocio che questa
+    /// architettura esiste per impedire.
+    PasteLast,
 }
 
 pub enum Outcome {
@@ -374,6 +380,42 @@ pub fn start(app: AppHandle) {
                         }
                     }
 
+                    Command::PasteLast => {
+                        // Non mentre si registra: l'utente sta gia dettando, e
+                        // incollargli sotto il naso il testo di prima sarebbe
+                        // un secondo scrittore sullo stesso campo.
+                        if stage == Stage::Recording {
+                            log_debug("ripescaggio ignorato: dettatura in corso");
+                            continue;
+                        }
+
+                        match history::last_text() {
+                            Some(testo) => {
+                                let caratteri = testo.chars().count();
+
+                                match crate::macos::paste::paste_at_cursor(&testo) {
+                                    Ok(()) => {
+                                        log_debug(format!(
+                                            "ripescaggio: reinserita l'ultima dettatura, {caratteri} caratteri"
+                                        ));
+                                        overlay::publish_done(&app);
+                                        stage_deadline = Some(Instant::now() + DONE_DISPLAY);
+                                    }
+                                    Err(errore) => {
+                                        overlay::publish_error(&app, &errore);
+                                        stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                                    }
+                                }
+                            }
+                            None => {
+                                overlay::publish_error(&app, "Non c'e ancora niente da riprendere.");
+                                stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                            }
+                        }
+
+                        stage = Stage::Showing;
+                    }
+
                     Command::Finished(outcome) => {
                         // La pill mostra l'esito solo se l'utente sta ancora
                         // aspettando questo. Se ha gia ricominciato a parlare,
@@ -456,9 +498,34 @@ fn finish_recording(
         Err(error) => {
             *stage = Stage::Showing;
             *stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
-            overlay::publish_error(app, &error);
+            overlay::publish_error(app, &user_message(&error));
         }
     }
+}
+
+/// Traduce i codici interni in qualcosa che si possa leggere.
+///
+/// Finivano nella pill cosi com'erano, e l'utente si e trovato davanti la parola
+/// "SILENCE" dopo aver parlato per sedici secondi. Un codice mostrato a chi non
+/// puo saperne il significato non e un messaggio d'errore, e rumore.
+fn user_message(error: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::macos::audio::{DEAD_INPUT_ERROR, SILENCE_ERROR};
+
+        if error == SILENCE_ERROR {
+            return "Non ho sentito niente".to_string();
+        }
+
+        if error == DEAD_INPUT_ERROR {
+            // Distinto dal precedente di proposito: qui non e l'utente a essere
+            // stato zitto, e il microfono a non aver consegnato audio. Mandarlo a
+            // parlare piu forte sarebbe mandarlo nel posto sbagliato.
+            return "Microfono muto: controlla che non sia in uso altrove".to_string();
+        }
+    }
+
+    error.to_string()
 }
 
 /// Trascrive, riscrive, inserisce. Gira fuori dal coordinatore, che deve restare

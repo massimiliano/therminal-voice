@@ -26,6 +26,10 @@ use crate::{
 /// questo filtro il coordinatore riceverebbe pressioni ripetute inesistenti.
 static FN_DOWN: AtomicBool = AtomicBool::new(false);
 
+/// Codice fisico del tasto V. Il codice e non il carattere: alcuni layout
+/// rimappano i tasti quando Command e premuto.
+const KEY_CODE_V: u16 = 0x09;
+
 fn set_fn_state(down: bool) -> bool {
     FN_DOWN.swap(down, Ordering::SeqCst) != down
 }
@@ -58,7 +62,17 @@ pub fn start(_app: &AppHandle) -> Result<(), String> {
             }
         }
 
-        TapEvent::KeyDown(flags) => {
+        TapEvent::KeyDown(flags, key_code) => {
+            // Ctrl+Cmd+V rimette l'ultima dettatura dove sta il cursore adesso.
+            // E' la stessa combinazione che usa Wispr Flow, e serve al caso piu
+            // frustrante: il testo e stato inserito, ma con il cursore nel posto
+            // sbagliato, e senza questa scorciatoia l'unico rimedio e aprire le
+            // impostazioni e ripescarlo a mano dalla cronologia.
+            if key_code == KEY_CODE_V && flags.command && flags.control {
+                coordinator::send(Command::PasteLast);
+                return;
+            }
+
             // Riallineamento. Se il sistema dice che fn non e premuto mentre noi
             // pensiamo di si, abbiamo perso il rilascio: capita quando il tap
             // viene sospeso a meta gesto. Senza questo controllo la dettatura

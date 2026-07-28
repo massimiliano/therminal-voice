@@ -66,7 +66,7 @@ pub enum TapEvent {
     /// momento. Serve a due cose: distinguere "fn tenuto per dettare" da "fn
     /// premuto come parte di fn+F1", e riallineare lo stato che teniamo con
     /// quello vero del sistema.
-    KeyDown(ModifierFlags),
+    KeyDown(ModifierFlags, u16),
     /// Il sistema ha sospeso il tap e lo abbiamo riacceso.
     ///
     /// Va detto a voce alta, non assorbito in silenzio: se la sospensione capita
@@ -134,7 +134,13 @@ unsafe extern "C-unwind" fn tap_callback(
         }
         CGEventType::KeyDown => {
             let flags = unsafe { CGEvent::flags(Some(event.as_ref())) };
-            (context.handler)(TapEvent::KeyDown(ModifierFlags::from_event_flags(flags)));
+            let key = unsafe {
+                CGEvent::integer_value_field(
+                    Some(event.as_ref()),
+                    objc2_core_graphics::CGEventField::KeyboardEventKeycode,
+                )
+            } as u16;
+            (context.handler)(TapEvent::KeyDown(ModifierFlags::from_event_flags(flags), key));
         }
         _ => {}
     }

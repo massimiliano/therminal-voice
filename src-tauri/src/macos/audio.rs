@@ -24,6 +24,10 @@ const TARGET_SAMPLE_RATE: u32 = 16_000;
 const MAX_RECORDING_SECONDS: usize = 300;
 /// Riconosciuto dal frontend per mostrare un messaggio comprensibile invece dell'errore grezzo.
 pub const SILENCE_ERROR: &str = "SILENCE";
+
+/// Distinto dal silenzio: qui il microfono non ha consegnato niente, e il rimedio
+/// per l'utente e un altro.
+pub const DEAD_INPUT_ERROR: &str = "DEAD_INPUT";
 /// Chiudere una registrazione che non c'e non e un guasto: capita quando si ripulisce
 /// uno stato rimasto appeso.
 pub const NO_RECORDING_ERROR: &str = "NO_RECORDING";
@@ -128,6 +132,7 @@ pub fn start_capture() -> Result<(), String> {
                 }
             };
 
+            let device_name = device.name().unwrap_or_else(|_| "sconosciuto".into());
             let source_sample_rate = config.sample_rate().0;
             let source_channels = config.channels();
             let max_samples = MAX_RECORDING_SECONDS * source_sample_rate as usize;
@@ -181,7 +186,7 @@ pub fn start_capture() -> Result<(), String> {
             }
 
             log_debug(format!(
-                "cattura audio avviata: {source_sample_rate} Hz, {source_channels} canali"
+                "cattura audio avviata: {device_name}, {source_sample_rate} Hz, {source_channels} canali"
             ));
             let _ = ready_tx.send(Ok(()));
 
@@ -242,43 +247,99 @@ fn resample_to_target(samples: &[f32], source_rate: u32) -> Vec<f32> {
 ///
 /// Il criterio non e "quanto e forte" ma "quanto e strutturato": il rumore di una
 /// stanza ha un'energia piatta e continua, la voce alterna sillabe e pause, quindi
-/// produce frame nettamente piu energici del proprio fondo. Confrontare ogni frame
-/// con il fondo stimato funziona sia in una stanza silenziosa sia in un bar.
-fn contains_speech(samples: &[f32]) -> bool {
+/// produce frame nettamente piu energici del proprio fondo.
+///
+/// La prima versione diceva questo nel commento e faceva un'altra cosa nel codice.
+/// La soglia era `max(fondo * 3, 0.02)`, e siccome il fondo di una stanza normale
+/// sta sotto 0.002, quel massimo era **sempre** vinto dallo 0.02 assoluto. Restava
+/// quindi un giudizio sul volume travestito da giudizio sulla struttura, e si
+/// vedeva appena l'ingresso veniva attenuato: registrazioni con fondo 0.0003,
+/// diciassette decibel sotto il normale, perdevano quasi tutta la voce sotto
+/// soglia e venivano rifiutate mentre l'utente stava parlando.
+///
+/// Adesso la struttura la misura il rapporto fra il novantacinquesimo percentile e
+/// il quinto. Il rumore di stanza e piatto e ha un rapporto vicino a due; la voce,
+/// a qualunque volume la si registri, ne ha almeno dieci. Questo giudizio non
+/// cambia se l'ingresso viene alzato o abbassato, che e esattamente la proprieta
+/// che mancava.
+fn analyze_input(samples: &[f32]) -> InputVerdict {
     const FRAME: usize = TARGET_SAMPLE_RATE as usize / 50; // 20 ms
     const MIN_SPEECH_FRAMES: usize = 8; // circa 160 ms di voce
-    const NOISE_MULTIPLIER: f32 = 3.0;
-    /// Sotto questo livello non c'e voce nemmeno sussurrata, per quanto sia
-    /// silenziosa la stanza attorno.
-    const ABSOLUTE_FLOOR: f32 = 0.02;
+
+    /// Quante volte il picco deve superare il fondo perche il segnale abbia la
+    /// dinamica della voce e non quella di una stanza vuota.
+    ///
+    /// Misurato sul posto: stanza silenziosa 2.5x, voce normale 28x, voce
+    /// registrata molto piano 5.2x. Il valore sta sotto quest'ultima perche una
+    /// voce debole e comunque una voce, e il silenzio viene gia fermato dal
+    /// controllo sul picco: le due prove non devono reggersi sulla stessa soglia.
+    const MIN_DYNAMIC_RANGE: f32 = 4.0;
+
+    /// Sotto questo picco non c'e voce nemmeno sussurrata: il microfono non sta
+    /// consegnando niente di utile. Molto piu basso del vecchio 0.02, perche qui
+    /// serve solo a escludere il silenzio digitale, non a giudicare il volume.
+    const DEAD_INPUT_PEAK: f32 = 0.004;
 
     if samples.len() < FRAME * 4 {
-        return false;
+        return InputVerdict::TooShort;
     }
 
-    let mut frame_levels: Vec<f32> = samples.chunks(FRAME).map(block_level).collect();
+    let mut levels: Vec<f32> = samples.chunks(FRAME).map(block_level).collect();
 
-    if frame_levels.len() < 4 {
-        return false;
+    if levels.len() < 4 {
+        return InputVerdict::TooShort;
     }
 
-    // Il fondo si stima dal quinto percentile: prendere il minimo assoluto lo
-    // renderebbe ostaggio di un singolo frame vuoto.
-    let mut sorted = frame_levels.clone();
+    let mut sorted = levels.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let noise_floor = sorted[sorted.len() / 20];
-    let threshold = (noise_floor * NOISE_MULTIPLIER).max(ABSOLUTE_FLOOR);
 
-    let speech_frames = frame_levels
-        .drain(..)
-        .filter(|level| *level > threshold)
-        .count();
+    // Percentili invece di minimo e massimo: un singolo frame vuoto o un colpo
+    // sul tavolo non devono decidere per l'intera registrazione.
+    let noise_floor = sorted[sorted.len() / 20];
+    let peak = sorted[sorted.len() * 19 / 20];
+
+    let dynamic_range = if noise_floor > 0.0 {
+        peak / noise_floor
+    } else if peak > 0.0 {
+        // Fondo esattamente zero: il segnale e stato azzerato, non registrato in
+        // una stanza silenziosa. Se qualcosa emerge comunque, la dinamica c'e.
+        f32::INFINITY
+    } else {
+        0.0
+    };
+
+    // La soglia sta fra il fondo e il picco, non a un livello deciso in anticipo.
+    let threshold = noise_floor + (peak - noise_floor) * 0.30;
+    let speech_frames = levels.drain(..).filter(|level| *level > threshold).count();
 
     log_debug(format!(
-        "analisi parlato: fondo {noise_floor:.4}, soglia {threshold:.4}, frame attivi {speech_frames}"
+        "analisi parlato: fondo {noise_floor:.4}, picco {peak:.4}, dinamica {dynamic_range:.1}x, soglia {threshold:.4}, frame attivi {speech_frames}"
     ));
 
-    speech_frames >= MIN_SPEECH_FRAMES
+    if peak < DEAD_INPUT_PEAK {
+        return InputVerdict::DeadInput;
+    }
+
+    if dynamic_range >= MIN_DYNAMIC_RANGE && speech_frames >= MIN_SPEECH_FRAMES {
+        InputVerdict::Speech
+    } else {
+        InputVerdict::NoSpeech
+    }
+}
+
+/// Cosa e stato registrato davvero.
+///
+/// Erano tutti "nessun parlato rilevato", e mandavano l'utente a cercare nel posto
+/// sbagliato: un microfono che non consegna audio e un problema diverso da una
+/// stanza in cui nessuno ha parlato, e si risolve in modo diverso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputVerdict {
+    Speech,
+    NoSpeech,
+    /// Il microfono ha consegnato silenzio digitale: non e l'utente a essere
+    /// stato zitto, e l'ingresso a non aver funzionato.
+    DeadInput,
+    TooShort,
 }
 
 fn encode_wav(samples: &[f32]) -> Result<Vec<u8>, String> {
@@ -330,9 +391,16 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
     // Su due secondi di stanza vuota ha prodotto "Grazie a tutti." e "Che pizzaiolo
     // vuoi?", e quel testo sarebbe finito incollato. Il picco da solo non basta a
     // distinguerli, perche il rumore di una stanza normale lo supera.
-    if !contains_speech(&resampled) {
-        log_debug("registrazione scartata: nessun parlato rilevato");
-        return Err(SILENCE_ERROR.to_string());
+    match analyze_input(&resampled) {
+        InputVerdict::Speech => {}
+        InputVerdict::DeadInput => {
+            log_debug("registrazione scartata: il microfono non ha consegnato audio");
+            return Err(DEAD_INPUT_ERROR.to_string());
+        }
+        InputVerdict::NoSpeech | InputVerdict::TooShort => {
+            log_debug("registrazione scartata: nessun parlato rilevato");
+            return Err(SILENCE_ERROR.to_string());
+        }
     }
 
     let wav = encode_wav(&resampled)?;
@@ -356,4 +424,85 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
 #[tauri::command]
 pub fn get_audio_level() -> f64 {
     AUDIO_LEVEL_MILLI.load(Ordering::Relaxed) as f64 / 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Genera un segnale a frame, dato il livello di ciascuno.
+    fn segnale(livelli: &[f32], frame_per_livello: usize) -> Vec<f32> {
+        let frame = TARGET_SAMPLE_RATE as usize / 50;
+        let mut out = Vec::new();
+
+        for livello in livelli {
+            for _ in 0..frame_per_livello {
+                // Onda quadra al livello richiesto: block_level misura l'energia,
+                // quindi la forma non conta, conta l'ampiezza.
+                for i in 0..frame {
+                    out.push(if i % 2 == 0 { *livello } else { -*livello });
+                }
+            }
+        }
+
+        out
+    }
+
+    /// I valori vengono da registrazioni vere, lette nel log dell'app.
+    /// Stanza normale con voce: fondo 0.0016, frame attivi 129 su una soglia 0.02.
+    #[test]
+    fn la_voce_in_una_stanza_normale_viene_riconosciuta() {
+        let mut livelli = vec![0.0016; 40];
+        livelli.extend(std::iter::repeat(0.06).take(30));
+        livelli.extend(std::iter::repeat(0.0016).take(20));
+
+        assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::Speech);
+    }
+
+    /// Il caso che ha fatto scattare questa riscrittura: stesso parlato, ingresso
+    /// attenuato di diciassette decibel. Fondo 0.0003, picco ben sotto il vecchio
+    /// 0.02 assoluto. Prima veniva rifiutato mentre l'utente stava parlando.
+    #[test]
+    fn la_voce_registrata_piano_viene_comunque_riconosciuta() {
+        let mut livelli = vec![0.0003; 40];
+        livelli.extend(std::iter::repeat(0.012).take(30));
+        livelli.extend(std::iter::repeat(0.0003).take(20));
+
+        assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::Speech);
+    }
+
+    /// Rumore di stanza piatto: nessuna dinamica, va rifiutato comunque, altrimenti
+    /// Whisper inventa. Su due secondi di stanza vuota ha prodotto "Grazie a tutti."
+    #[test]
+    fn il_rumore_di_stanza_non_e_parlato() {
+        // Ampiezza piu che sufficiente in assoluto, ma piatta.
+        let livelli: Vec<f32> = (0..90).map(|i| 0.010 + (i % 3) as f32 * 0.0015).collect();
+
+        assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::NoSpeech);
+    }
+
+    /// Voce debole misurata sul posto: fondo 0.0013, picco 0.0067, dinamica 5.2x.
+    /// Con la prima soglia a 6x veniva rifiutata per un soffio, ed era parlato vero.
+    #[test]
+    fn una_voce_debole_resta_parlato() {
+        let mut livelli = vec![0.0013; 40];
+        livelli.extend(std::iter::repeat(0.0067).take(35));
+        livelli.extend(std::iter::repeat(0.0013).take(15));
+
+        assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::Speech);
+    }
+
+    /// Microfono che non consegna niente: va distinto dal silenzio, perche il
+    /// rimedio per l'utente e diverso.
+    #[test]
+    fn il_silenzio_digitale_e_un_ingresso_morto() {
+        let livelli = vec![0.00002; 90];
+
+        assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::DeadInput);
+    }
+
+    #[test]
+    fn una_registrazione_troppo_corta_non_viene_giudicata() {
+        assert_eq!(analyze_input(&[0.0; 100]), InputVerdict::TooShort);
+    }
 }
