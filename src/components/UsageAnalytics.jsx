@@ -7,9 +7,10 @@ import { useStatsStore } from "../stores/statsStore";
 const CHART_COLORS = {
   recording: "#62d8c8",
   transcription: "#d89a56",
-  rewrite: "#8bb8ff",
   sessions: "#62d8c8",
   words: "#d89a56",
+  // Tinta della barra nel grafico settimanale, non lega piu a nessuna fase.
+  bar: "#8bb8ff",
 };
 
 function formatDuration(ms) {
@@ -238,7 +239,7 @@ function SpeedBars({ series, uiLanguage }) {
                   width={barWidth}
                   height={barHeight}
                   rx="10"
-                  fill={CHART_COLORS.rewrite}
+                  fill={CHART_COLORS.bar}
                   opacity="0.9"
                 />
               </g>
@@ -350,19 +351,17 @@ function UsageAnalytics() {
       (accumulator, entry) => ({
         recordingMs: accumulator.recordingMs + entry.recordingMs,
         transcriptionMs: accumulator.transcriptionMs + entry.transcriptionMs,
-        rewriteMs: accumulator.rewriteMs + entry.rewriteMs,
         words: accumulator.words + entry.wordCount,
       }),
       {
         recordingMs: 0,
         transcriptionMs: 0,
-        rewriteMs: 0,
         words: 0,
       },
     );
 
     const totalActiveTime =
-      totals.recordingMs + totals.transcriptionMs + totals.rewriteMs;
+      totals.recordingMs + totals.transcriptionMs;
     const timeBreakdown = [
       {
         key: "recording",
@@ -377,13 +376,6 @@ function UsageAnalytics() {
         value: totals.transcriptionMs,
         color: CHART_COLORS.transcription,
         displayValue: formatDuration(totals.transcriptionMs),
-      },
-      {
-        key: "rewrite",
-        label: t("analytics.breakdown.rewrite"),
-        value: totals.rewriteMs,
-        color: CHART_COLORS.rewrite,
-        displayValue: formatDuration(totals.rewriteMs),
       },
     ];
 

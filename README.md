@@ -1,7 +1,7 @@
 # Therminal Voice
 
 Therminal Voice is a Tauri desktop app for fast voice-to-text input.
-Hold a key, speak, release: the audio is transcribed with Groq Whisper, optionally rewritten, and pasted into whatever app you were already typing in.
+Hold a key, speak, release: the audio is transcribed with Groq Whisper and pasted, verbatim, into whatever app you were already typing in.
 
 > **This branch is a macOS port.** It does not currently build on Windows.
 > See [Platform support](#platform-support) below before merging.
@@ -10,7 +10,7 @@ Hold a key, speak, release: the audio is transcribed with Groq Whisper, optional
 
 The dictation lifecycle lives in a single Rust thread. Every input, key press, cancellation, pipeline completion, arrives as a command on a channel and is served in order. The UI does not take part: it receives state frames and draws them.
 
-That is the whole architectural idea, and everything else follows from it. Recording, transcription, rewriting and pasting all run in the native process, so nothing on the critical path depends on a webview that macOS is free to suspend.
+That is the whole architectural idea, and everything else follows from it. Recording, transcription and pasting all run in the native process, so nothing on the critical path depends on a webview that macOS is free to suspend.
 
 `docs/ANALISI-E-PIANO.md` explains why the previous shape did not work, with the evidence that led to the rewrite. It is in Italian, as are the code comments.
 
@@ -21,7 +21,6 @@ That is the whole architectural idea, and everything else follows from it. Recor
 - Drag the pill anywhere on screen; it remembers where you left it
 - Groq API key setup and connection test
 - Whisper model and transcription language selection
-- Optional rewrite step with a custom template
 - Local transcription history with search, favorites, copy, and delete
 - Usage stats and visual analytics
 - Italian and English interface

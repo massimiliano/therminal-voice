@@ -576,26 +576,14 @@ fn spawn_pipeline(app: AppHandle, wav: Vec<u8>, duration_ms: u64) {
             transcript.chars().count()
         ));
 
-        let final_text = if config.rewrite_enabled {
-            match groq::rewrite(
-                &transcript,
-                &config.api_key,
-                &config.rewrite_model,
-                &config.rewrite_prompt,
-            )
-            .await
-            {
-                Ok(text) => text,
-                Err(error) => {
-                    // Una riscrittura fallita non deve costare la dettatura:
-                    // meglio il testo grezzo che niente.
-                    log_debug(format!("pipeline: riscrittura fallita, uso il grezzo: {error}"));
-                    transcript.clone()
-                }
-            }
-        } else {
-            transcript.clone()
-        };
+        // Quello che ha detto l'utente arriva come lo ha detto.
+        //
+        // Qui passava una seconda chiamata a un modello che "sistemava" il testo.
+        // Un passaggio del genere puo solo allontanarsi da quello che e stato
+        // pronunciato: aggiungeva latenza sul percorso critico e ogni tanto
+        // riscriveva frasi che andavano gia bene. Per una dettatura la fedelta
+        // vale piu della forma, e la forma la puo sistemare chi legge.
+        let final_text = transcript;
 
         // Ultimo controllo prima di toccare gli appunti e la tastiera dell'utente.
         // Da qui in poi l'effetto e visibile e non si torna indietro.

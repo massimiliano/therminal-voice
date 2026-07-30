@@ -3,9 +3,6 @@ import { emit } from "@tauri-apps/api/event";
 import {
   DEFAULTS,
   DEFAULT_SETTINGS_SECTIONS,
-  getDefaultRewritePrompt,
-  migrateRewriteModel,
-  migrateRewritePromptTemplate,
 } from "../lib/constants";
 import { getSettingsStore, persistSettingsPatch } from "../lib/settingsStorage";
 
@@ -13,12 +10,9 @@ async function persistSettings(state) {
   await persistSettingsPatch({
     apiKey: state.apiKey,
     whisperModel: state.whisperModel,
-    rewriteModel: state.rewriteModel,
     language: state.language,
     uiLanguage: state.uiLanguage,
     audioInputDeviceId: state.audioInputDeviceId,
-    rewriteEnabled: state.rewriteEnabled,
-    rewritePrompt: state.rewritePrompt,
     startShortcut: state.startShortcut,
     stopShortcut: state.stopShortcut,
     settingsSections: state.settingsSections,
@@ -74,16 +68,9 @@ export const useSettingsStore = create((set, get) => ({
         : typeof legacyShortcut === "string"
           ? legacyShortcut
           : migratedStartShortcut;
-    const migratedRewritePrompt = migrateRewritePromptTemplate(
-      nextState.rewritePrompt,
-      nextState.uiLanguage,
-    );
-    const migratedRewriteModel = migrateRewriteModel(nextState.rewriteModel);
 
     set({
       ...nextState,
-      rewritePrompt: migratedRewritePrompt,
-      rewriteModel: migratedRewriteModel,
       startShortcut: migratedStartShortcut,
       stopShortcut: migratedStopShortcut,
       settingsSections: {
@@ -94,20 +81,17 @@ export const useSettingsStore = create((set, get) => ({
     });
 
     if (
-      migratedRewritePrompt !== nextState.rewritePrompt ||
-      migratedRewriteModel !== nextState.rewriteModel
+      migratedStartShortcut !== rawState.startShortcut ||
+      migratedStopShortcut !== rawState.stopShortcut
     ) {
       await persistSettings(useSettingsStore.getState());
     }
   },
   setApiKey: buildSetter("apiKey"),
   setWhisperModel: buildSetter("whisperModel"),
-  setRewriteModel: buildSetter("rewriteModel"),
   setLanguage: buildSetter("language"),
   setUiLanguage: buildSetter("uiLanguage"),
   setAudioInputDeviceId: buildSetter("audioInputDeviceId"),
-  setRewriteEnabled: buildSetter("rewriteEnabled"),
-  setRewritePrompt: buildSetter("rewritePrompt"),
   setStartShortcut: buildSetter("startShortcut", async (_startShortcut, nextState) => {
     await emitShortcutsChanged(nextState);
   }),
@@ -122,10 +106,6 @@ export const useSettingsStore = create((set, get) => ({
     };
 
     set({ settingsSections: nextSections });
-    await persistSettings(get());
-  },
-  resetRewritePrompt: async () => {
-    set({ rewritePrompt: getDefaultRewritePrompt(get().uiLanguage) });
     await persistSettings(get());
   },
 }));

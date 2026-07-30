@@ -13,8 +13,6 @@ import UsageAnalytics from "./UsageAnalytics";
 import { useI18n } from "../i18n/useI18n";
 import {
   DEFAULT_SETTINGS_SECTIONS,
-  REWRITE_PROMPT_PLACEHOLDER,
-  REWRITE_MODELS,
   TRANSCRIPTION_LANGUAGES,
   UI_LANGUAGES,
   WHISPER_MODELS,
@@ -523,18 +521,12 @@ function Settings() {
     settingsRef.current = {
       apiKey: settings.apiKey,
       whisperModel: settings.whisperModel,
-      rewriteModel: settings.rewriteModel,
       language: settings.language,
-      rewriteEnabled: settings.rewriteEnabled,
-      rewritePrompt: settings.rewritePrompt,
     };
   }, [
     settings.apiKey,
     settings.whisperModel,
-    settings.rewriteModel,
     settings.language,
-    settings.rewriteEnabled,
-    settings.rewritePrompt,
   ]);
 
   // Unico collegamento con la dettatura, e va in una sola direzione: il
@@ -1055,79 +1047,6 @@ function Settings() {
                 </select>
                 {audioDevicesError ? <p className="mt-3 text-xs text-vp-warning">{audioDevicesError}</p> : null}
               </InputShell>
-            </div>
-          </div>
-        </Section>
-
-        <Section
-          id="settings-section-rewrite"
-          eyebrow={t("settings.sections.rewriteEyebrow")}
-          title={t("settings.sections.rewriteTitle")}
-          description={t("settings.sections.rewriteDescription")}
-          aside={
-            <span className="vp-pill">
-              {settings.rewriteEnabled ? t("settings.statuses.rewriteActive") : t("settings.statuses.rewriteOff")}
-            </span>
-          }
-          isOpen={isSectionOpen("rewrite")}
-          onToggle={() => toggleSettingsSection("rewrite")}
-        >
-          <div className="space-y-4">
-            <div className="vp-card flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between">
-              <div>
-                <p className="text-sm font-semibold text-vp-text">{t("settings.labels.rewriteBeforePaste")}</p>
-                <p className="mt-1 text-sm leading-6 text-vp-muted">
-                  {t("settings.labels.rewriteBeforePasteDescription")}
-                </p>
-              </div>
-              <Toggle
-                checked={settings.rewriteEnabled}
-                onClick={() => settings.setRewriteEnabled(!settings.rewriteEnabled)}
-              />
-            </div>
-
-            <div className={settingsGridClass}>
-              <div className="xl:col-span-12">
-                <InputShell label={t("settings.labels.rewriteModel")}>
-                  <select
-                    value={settings.rewriteModel}
-                    onChange={(event) => settings.setRewriteModel(event.target.value)}
-                    disabled={!settings.rewriteEnabled}
-                    className="vp-select disabled:opacity-50"
-                  >
-                    {REWRITE_MODELS.map((model) => (
-                      <option key={model.id} value={model.id} className="bg-vp-surface">
-                        {t(`models.rewrite.${model.id}`)}
-                      </option>
-                    ))}
-                  </select>
-                </InputShell>
-              </div>
-
-              <div className="xl:col-span-12">
-                <InputShell
-                  label={t("settings.labels.rewriteTemplate")}
-                  hint={t("settings.labels.rewriteTemplateHint", {
-                    placeholder: REWRITE_PROMPT_PLACEHOLDER,
-                  })}
-                  action={
-                    <button
-                      type="button"
-                      onClick={() => settings.resetRewritePrompt()}
-                      className="vp-btn-ghost"
-                    >
-                      {t("common.reset")}
-                    </button>
-                  }
-                >
-                  <textarea
-                    value={settings.rewritePrompt}
-                    onChange={(event) => settings.setRewritePrompt(event.target.value)}
-                    disabled={!settings.rewriteEnabled}
-                    className="vp-textarea disabled:opacity-50"
-                  />
-                </InputShell>
-              </div>
             </div>
           </div>
         </Section>

@@ -244,7 +244,6 @@ function History() {
                   <span className="vp-pill">{t("history.words", { count: entry.wordCount })}</span>
                   <span className="vp-pill">{t("history.rec", { duration: formatDuration(entry.recordingMs) })}</span>
                   <span className="vp-pill">{t("history.trans", { duration: formatDuration(entry.transcriptionMs) })}</span>
-                  <span className="vp-pill">{t("history.rewrite", { duration: formatDuration(entry.rewriteMs) })}</span>
                 </div>
                 <p className="whitespace-pre-wrap text-sm leading-7 text-vp-text">{entry.text}</p>
               </div>

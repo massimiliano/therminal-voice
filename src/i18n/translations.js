@@ -51,7 +51,6 @@ export const translations = {
         starting: "avvio",
         recording: "rec",
         transcribing: "trascrizione",
-        rewriting: "rewrite",
         pasting: "incolla",
         error: "errore",
       },
@@ -119,10 +118,6 @@ export const translations = {
         audioTitle: "Pipeline di trascrizione",
         audioDescription:
           "Scegli modello Whisper, lingua della trascizione e dispositivo di input.",
-        rewriteEyebrow: "Cleanup",
-        rewriteTitle: "Rewriter",
-        rewriteDescription:
-          "",
         analyticsEyebrow: "Statistiche",
         analyticsTitle: "Statistiche di utilizzo",
         analyticsDescription:
@@ -151,13 +146,6 @@ export const translations = {
         startupOnLogin: "Apri all'accesso",
         startupOnLoginDescription:
           "Avvia Therminal Voice quando accedi al computer.",
-        rewriteModel: "Modello rewrite",
-        rewriteTemplate: "Template rewrite",
-        rewriteTemplateHint:
-          "Usa {{placeholder}} nel punto in cui vuoi inserire la trascrizione. Puoi anche racchiuderlo in tag XML, ad esempio <rewrite_input>{{placeholder}}</rewrite_input>.",
-        rewriteBeforePaste: "Correggi la trascrizione prima dell'incolla",
-        rewriteBeforePasteDescription:
-          "Corregge punteggiatura, ortografia e grammatica prima dell'incolla finale.",
       },
       actions: {
         testConnection: "Test connessione",
@@ -172,8 +160,6 @@ export const translations = {
         ready: "Pronto",
         configured: "Configurata",
         missingKey: "Chiave mancante",
-        rewriteActive: "Rewrite attivo",
-        rewriteOff: "Rewrite disattivato",
         loadingMicrophones: "Caricamento microfoni...",
         testing: "Test in corso...",
         connectionSuccessful: "Connessione riuscita.",
@@ -192,7 +178,6 @@ export const translations = {
       },
       metricChips: {
         api: "API",
-        rewrite: "Rewrite",
         shortcut: "Scorciatoia",
       },
     },
@@ -207,7 +192,6 @@ export const translations = {
       breakdown: {
         recording: "Registrazione",
         transcription: "Trascrizione",
-        rewrite: "Rewrite",
       },
       dayParts: {
         night: "Notte",
@@ -229,7 +213,7 @@ export const translations = {
       charts: {
         timeBreakdownTitle: "Distribuzione tempi",
         timeBreakdownDescription:
-          "Quanto tempo stai spendendo tra registrazione, trascrizione e rewrite.",
+          "Quanto tempo stai spendendo tra registrazione e trascrizione.",
         timeBreakdownCenter: "Tempo attivo",
         outputTrendTitle: "Andamento output",
         outputTrendDescription:
@@ -256,14 +240,12 @@ export const translations = {
       words: "{{count}} parole",
       rec: "Rec {{duration}}",
       trans: "Trascrizione {{duration}}",
-      rewrite: "Rewrite {{duration}}",
     },
     stats: {
       cards: {
         sessions: { label: "Sessioni", note: "Cicli di dettatura completati" },
         recording: { label: "Registrazione", note: "Audio totale acquisito" },
         transcribe: { label: "Trascrizione", note: "Tempo di elaborazione Whisper" },
-        rewrite: { label: "Rewrite", note: "Tempo speso nel passaggio di rifinitura" },
         words: { label: "Parole", note: "Output consegnato" },
         speed: { label: "Velocita", note: "Throughput medio" },
         saved: { label: "Risparmiato", note: "Tempo stimato risparmiato" },
@@ -277,11 +259,6 @@ export const translations = {
       whisper: {
         "whisper-large-v3-turbo": "Whisper Large v3 Turbo (veloce)",
         "whisper-large-v3": "Whisper Large v3 (accurato)",
-      },
-      rewrite: {
-        "llama-3.3-70b-versatile": "Llama 3.3 70B",
-        "llama-3.1-8b-instant": "Llama 3.1 8B (veloce)",
-        "mixtral-8x7b-32768": "Mixtral 8x7B",
       },
     },
     languages: {
@@ -352,7 +329,6 @@ export const translations = {
         starting: "starting",
         recording: "rec",
         transcribing: "transcribing",
-        rewriting: "rewriting",
         pasting: "pasting",
         error: "error",
       },
@@ -420,10 +396,6 @@ export const translations = {
         audioTitle: "Transcription pipeline",
         audioDescription:
           "Choose Whisper model, transcription language, and input device.",
-        rewriteEyebrow: "Cleanup",
-        rewriteTitle: "Rewriter",
-        rewriteDescription:
-          "",
         analyticsEyebrow: "Statistics",
         analyticsTitle: "Usage statistics",
         analyticsDescription:
@@ -451,13 +423,6 @@ export const translations = {
         startupOnLogin: "Open at login",
         startupOnLoginDescription:
           "Launch Therminal Voice when you sign in to your computer.",
-        rewriteModel: "Rewrite model",
-        rewriteTemplate: "Rewrite template",
-        rewriteTemplateHint:
-          "Use {{placeholder}} where the transcription should be inserted. You can also wrap it in XML tags, for example <rewrite_input>{{placeholder}}</rewrite_input>.",
-        rewriteBeforePaste: "Rewrite transcription before paste",
-        rewriteBeforePasteDescription:
-          "Corrects punctuation, spelling, and grammar before the final paste.",
       },
       actions: {
         testConnection: "Test connection",
@@ -472,8 +437,6 @@ export const translations = {
         ready: "Ready",
         configured: "Configured",
         missingKey: "Missing key",
-        rewriteActive: "Rewrite active",
-        rewriteOff: "Rewrite off",
         loadingMicrophones: "Loading microphones...",
         testing: "Testing...",
         connectionSuccessful: "Connection successful.",
@@ -489,7 +452,6 @@ export const translations = {
       },
       metricChips: {
         api: "API",
-        rewrite: "Rewrite",
         shortcut: "Shortcut",
       },
     },
@@ -504,7 +466,6 @@ export const translations = {
       breakdown: {
         recording: "Recording",
         transcription: "Transcription",
-        rewrite: "Rewrite",
       },
       dayParts: {
         night: "Night",
@@ -526,7 +487,7 @@ export const translations = {
       charts: {
         timeBreakdownTitle: "Time breakdown",
         timeBreakdownDescription:
-          "How your time is split across recording, transcription, and rewrite.",
+          "How your time is split between recording and transcription.",
         timeBreakdownCenter: "Active time",
         outputTrendTitle: "Output trend",
         outputTrendDescription:
@@ -553,14 +514,12 @@ export const translations = {
       words: "{{count}} words",
       rec: "Rec {{duration}}",
       trans: "Trans {{duration}}",
-      rewrite: "Rewrite {{duration}}",
     },
     stats: {
       cards: {
         sessions: { label: "Sessions", note: "Completed dictation cycles" },
         recording: { label: "Recording", note: "Total captured audio" },
         transcribe: { label: "Transcribe", note: "Whisper processing time" },
-        rewrite: { label: "Rewrite", note: "Time spent in the cleanup pass" },
         words: { label: "Words", note: "Delivered output" },
         speed: { label: "Speed", note: "Average throughput" },
         saved: { label: "Saved", note: "Estimated time saved" },
@@ -574,11 +533,6 @@ export const translations = {
       whisper: {
         "whisper-large-v3-turbo": "Whisper Large v3 Turbo (fast)",
         "whisper-large-v3": "Whisper Large v3 (accurate)",
-      },
-      rewrite: {
-        "llama-3.3-70b-versatile": "Llama 3.3 70B",
-        "llama-3.1-8b-instant": "Llama 3.1 8B (fast)",
-        "mixtral-8x7b-32768": "Mixtral 8x7B",
       },
     },
     languages: {
