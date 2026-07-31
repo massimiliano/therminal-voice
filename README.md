@@ -19,6 +19,7 @@ That is the whole architectural idea, and everything else follows from it. Recor
 - Hold `fn` to dictate, release to insert the text
 - A floating pill that stays out of the way, shows the live waveform, and says whether the app is ready
 - Drag the pill anywhere on screen; it remembers where you left it
+- `Ctrl+Cmd+V` re-pastes the last dictation wherever the cursor is now, for when the text landed in the wrong place
 - Groq API key setup and connection test
 - Whisper model and transcription language selection
 - Local transcription history with search, favorites, copy, and delete
@@ -34,6 +35,8 @@ That is the whole architectural idea, and everything else follows from it. Recor
 4. Hold `fn`, speak, release. The text lands where your cursor is.
 
 The pill sits at the bottom of the screen. A dim white dot means ready, an amber dot breathing slowly means something is missing, amber means it is listening.
+
+If the text lands somewhere you did not intend, press `Ctrl+Cmd+V` to paste it again at the current cursor, or pick "Incolla l'ultima dettatura" from the menu bar icon. The clipboard is deliberately restored to whatever you had before, so the dictation is not sitting there waiting for a plain `Cmd+V`.
 
 ## macOS permissions
 

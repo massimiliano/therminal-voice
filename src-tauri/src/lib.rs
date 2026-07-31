@@ -44,8 +44,18 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    // La scorciatoia esiste, ma una scorciatoia che non si vede da nessuna parte
+    // non esiste per chi non la conosce: chi ha scritto l'app se la ricorda, chi
+    // la usa no. Wispr Flow tiene la stessa voce nel menu per questo motivo.
+    let paste_item = MenuItem::with_id(
+        app,
+        "paste-last",
+        "Incolla l'ultima dettatura  ⌃⌘V",
+        true,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, "quit", "Esci", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings_item, &pill_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&settings_item, &paste_item, &pill_item, &quit_item])?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
@@ -59,6 +69,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     "pill {} dall'utente",
                     if nascosta { "nascosta" } else { "rimostrata" }
                 ));
+            }
+            "paste-last" => {
+                // Passa dal coordinatore come tutto il resto, cosi si mette in
+                // fila con le dettature invece di incrociarsi con una in corso.
+                crate::coordinator::send(crate::coordinator::Command::PasteLast);
             }
             "quit" => app.exit(0),
             _ => {}
