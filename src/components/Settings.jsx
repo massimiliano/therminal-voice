@@ -517,17 +517,15 @@ function Settings() {
   // quanto l'app. Crearla dalla finestra impostazioni significava che esisteva
   // solo se quella finestra era stata aperta almeno una volta.
 
-  useEffect(() => {
-    settingsRef.current = {
-      apiKey: settings.apiKey,
-      whisperModel: settings.whisperModel,
-      language: settings.language,
-    };
-  }, [
-    settings.apiKey,
-    settings.whisperModel,
-    settings.language,
-  ]);
+  // Qui c'era un effetto che teneva aggiornata una copia delle impostazioni per
+  // la pipeline. Quando la pipeline e passata in Rust, la copia e stata tolta e
+  // l'effetto che la scriveva e rimasto: un riferimento a una variabile che non
+  // esiste piu, che a ogni render lanciava e lasciava la finestra nera.
+  //
+  // Nera davvero: React smonta l'albero quando un render fallisce, e resta solo
+  // il fondo scuro. Da fuori sembra una finestra che non ha finito di caricare,
+  // e la cronologia sembra vuota quando invece i dati ci sono sempre stati.
+  // Adesso le impostazioni le legge Rust da solo quando servono.
 
   // Unico collegamento con la dettatura, e va in una sola direzione: il
   // coordinatore in Rust dice in che fase siamo, questa schermata lo mostra.
