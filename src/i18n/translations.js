@@ -107,9 +107,9 @@ export const translations = {
       snapshotPrompt: "Prompt",
       sections: {
         apiEyebrow: "API",
-        apiTitle: "Configurazione Groq",
+        apiTitle: "Motore di trascrizione",
         apiDescription:
-          "Configurazione chiave API di Groq",
+          "Chi trasforma la voce in testo, con le sue chiavi.",
         interfaceEyebrow: "Interfaccia",
         interfaceTitle: "Lingua e presentazione",
         interfaceDescription:
@@ -134,9 +134,24 @@ export const translations = {
         metricsDescription: "Vista sintetica di sessioni, tempi e guadagno operativo.",
       },
       labels: {
+        engine: "Motore",
+        engineHint: {
+          elevenlabs:
+            "L'audio parte mentre parli: al rilascio il testo arriva in circa due decimi di secondo.",
+          groq: "L'audio parte tutto insieme al rilascio: l'attesa cresce con la lunghezza della frase.",
+        },
+        elevenLabsApiKey: "Chiave API ElevenLabs",
+        keyterms: "Termini da riconoscere",
+        keytermsHint:
+          "Nomi propri, prodotti e sigle, uno per riga. Fino a 100 termini e 1000 caratteri in tutto.",
+        cleanFillers: "Togli le esitazioni",
+        cleanFillersDescription:
+          "Toglie \"ehm\" e simili. Le parole che dici restano quelle: non riscrive niente.",
+        groqKeyReserveHint:
+          "Facoltativa. Se ElevenLabs non risponde, la frase viene trascritta da Groq invece di andare persa.",
         apiKey: "Chiave API Groq",
         apiKeyHint: "La chiave resta nello store locale di Therminal Voice.",
-        whisperModel: "Modello Whisper",
+        whisperModel: "Modello Whisper (Groq)",
         transcriptionLanguage: "Lingua trascrizione",
         interfaceLanguage: "Lingua interfaccia",
         microphone: "Microfono",
@@ -163,6 +178,7 @@ export const translations = {
         loadingMicrophones: "Caricamento microfoni...",
         testing: "Test in corso...",
         connectionSuccessful: "Connessione riuscita.",
+        scribeConnectionSuccessful: "Connessione riuscita: la sessione in tempo reale si apre.",
         currentMicrophone: "Attuale: {{label}}",
         supportsShortcut:
           "",
@@ -256,6 +272,10 @@ export const translations = {
       reset: "Reset statistiche",
     },
     models: {
+      engines: {
+        elevenlabs: "ElevenLabs Scribe v3 Live (in tempo reale)",
+        groq: "Groq Whisper (al rilascio)",
+      },
       whisper: {
         "whisper-large-v3-turbo": "Whisper Large v3 Turbo (veloce)",
         "whisper-large-v3": "Whisper Large v3 (accurato)",
@@ -385,9 +405,9 @@ export const translations = {
       snapshotPrompt: "Prompt",
       sections: {
         apiEyebrow: "API",
-        apiTitle: "Groq configuration",
+        apiTitle: "Transcription engine",
         apiDescription:
-          "Groq API key configuration",
+          "What turns your voice into text, and its keys.",
         interfaceEyebrow: "Interface",
         interfaceTitle: "Language and presentation",
         interfaceDescription:
@@ -412,9 +432,24 @@ export const translations = {
         metricsDescription: "Compact view of sessions, timings, and operational gain.",
       },
       labels: {
+        engine: "Engine",
+        engineHint: {
+          elevenlabs:
+            "Audio is sent while you speak: on release the text arrives in about two tenths of a second.",
+          groq: "Audio is sent all at once on release: the wait grows with the length of the sentence.",
+        },
+        elevenLabsApiKey: "ElevenLabs API key",
+        keyterms: "Terms to recognise",
+        keytermsHint:
+          "Proper nouns, products and acronyms, one per line. Up to 100 terms and 1000 characters in total.",
+        cleanFillers: "Remove hesitations",
+        cleanFillersDescription:
+          "Removes \"um\" and the like. The words you say stay as they are: nothing is rewritten.",
+        groqKeyReserveHint:
+          "Optional. If ElevenLabs does not answer, the sentence is transcribed by Groq instead of being lost.",
         apiKey: "Groq API key",
         apiKeyHint: "The key stays in Therminal Voice local storage.",
-        whisperModel: "Whisper model",
+        whisperModel: "Whisper model (Groq)",
         transcriptionLanguage: "Transcription language",
         interfaceLanguage: "Interface language",
         microphone: "Microphone",
@@ -440,6 +475,7 @@ export const translations = {
         loadingMicrophones: "Loading microphones...",
         testing: "Testing...",
         connectionSuccessful: "Connection successful.",
+        scribeConnectionSuccessful: "Connection successful: the realtime session opens.",
         currentMicrophone: "Current: {{label}}",
         supportsShortcut: "",
         startupOnLoginEnabled: "Startup enabled",
@@ -530,6 +566,10 @@ export const translations = {
       reset: "Reset stats",
     },
     models: {
+      engines: {
+        elevenlabs: "ElevenLabs Scribe v3 Live (realtime)",
+        groq: "Groq Whisper (on release)",
+      },
       whisper: {
         "whisper-large-v3-turbo": "Whisper Large v3 Turbo (fast)",
         "whisper-large-v3": "Whisper Large v3 (accurate)",

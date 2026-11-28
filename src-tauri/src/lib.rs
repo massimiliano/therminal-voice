@@ -4,6 +4,7 @@ mod groq;
 mod history;
 mod logger;
 mod overlay;
+mod scribe;
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -132,6 +133,15 @@ fn retry_gesture(app: AppHandle) -> GestureStatus {
     gesture_status()
 }
 
+/// Prova la chiave ElevenLabs aprendo una sessione di dettatura vera.
+///
+/// Sta in Rust e non nella webview perche la prova giusta e la connessione in
+/// tempo reale, che la webview non sa fare con l'intestazione della chiave.
+#[tauri::command]
+async fn test_scribe_connection(api_key: String) -> Result<(), String> {
+    crate::scribe::test_connection(&api_key).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let launched_from_autostart = std::env::args().any(|arg| arg == "--autostart");
@@ -160,6 +170,7 @@ pub fn run() {
             append_debug_log,
             get_debug_log_path,
             quit_app,
+            test_scribe_connection,
             list_history_entries,
             get_usage_stats,
             reset_usage_stats,

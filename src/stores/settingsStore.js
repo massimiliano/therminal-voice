@@ -8,6 +8,13 @@ import { getSettingsStore, persistSettingsPatch } from "../lib/settingsStorage";
 
 async function persistSettings(state) {
   await persistSettingsPatch({
+    // Il motore si salva solo dopo una scelta esplicita. Salvare quello dedotto
+    // lo renderebbe una scelta, e chi ha solo Groq resterebbe su Groq anche
+    // dopo aver inserito una chiave ElevenLabs.
+    ...(state.engine ? { engine: state.engine } : {}),
+    elevenLabsApiKey: state.elevenLabsApiKey,
+    keyterms: state.keyterms,
+    cleanFillers: state.cleanFillers,
     apiKey: state.apiKey,
     whisperModel: state.whisperModel,
     language: state.language,
@@ -87,6 +94,10 @@ export const useSettingsStore = create((set, get) => ({
       await persistSettings(useSettingsStore.getState());
     }
   },
+  setEngine: buildSetter("engine"),
+  setElevenLabsApiKey: buildSetter("elevenLabsApiKey"),
+  setKeyterms: buildSetter("keyterms"),
+  setCleanFillers: buildSetter("cleanFillers"),
   setApiKey: buildSetter("apiKey"),
   setWhisperModel: buildSetter("whisperModel"),
   setLanguage: buildSetter("language"),

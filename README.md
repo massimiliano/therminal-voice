@@ -1,7 +1,7 @@
 # Therminal Voice
 
 Therminal Voice is a Tauri desktop app for fast voice-to-text input.
-Hold a key, speak, release: the audio is transcribed with Groq Whisper and pasted, verbatim, into whatever app you were already typing in.
+Hold a key, speak, release: the audio is streamed to ElevenLabs Scribe while you are still speaking, and the text is pasted, verbatim, into whatever app you were already typing in about two tenths of a second after you let go.
 
 > **This branch is a macOS port.** It does not currently build on Windows.
 > See [Platform support](#platform-support) below before merging.
@@ -14,14 +14,33 @@ That is the whole architectural idea, and everything else follows from it. Recor
 
 `docs/ANALISI-E-PIANO.md` explains why the previous shape did not work, with the evidence that led to the rewrite. It is in Italian, as are the code comments.
 
+## Transcription engines
+
+There are two, chosen in the settings.
+
+**ElevenLabs Scribe v3 Live** is the default once an ElevenLabs key is present. The app opens a WebSocket when you press `fn` and sends the microphone audio every 80 ms, so by the time you release the key almost everything has already been heard. What is left is the last confirmation, which takes about 200 ms whatever the length of the dictation. Proper nouns and product names can be listed as key terms, and filler sounds are dropped by the model itself, without rewriting what you said.
+
+**Groq Whisper** is the engine the app was born with. The whole recording is uploaded on release, so the wait grows with the length of the sentence: about half a second for six seconds of speech, more than one second for thirty.
+
+With ElevenLabs there are two fallbacks, tried in order, so that a dictation is never lost to a network hiccup:
+
+1. the same recording is transcribed in one go by Scribe v3, when the realtime session did not start, dropped, or the dictation ran past 26 seconds without a sentence-ending pause;
+2. if ElevenLabs does not answer at all and a Groq key is configured, Groq transcribes it.
+
+Someone upgrading with only a Groq key stays on Groq until they add an ElevenLabs key.
+
+`docs/TEMPO-REALE.md` has the measurements behind these choices, the three undocumented behaviours of the realtime service that shaped the code, and what has not been verified yet.
+
 ## Features
 
 - Hold `fn` to dictate, release to insert the text
 - A floating pill that stays out of the way, shows the live waveform, and says whether the app is ready
 - Drag the pill anywhere on screen; it remembers where you left it
 - `Ctrl+Cmd+V` re-pastes the last dictation wherever the cursor is now, for when the text landed in the wrong place
-- Groq API key setup and connection test
-- Whisper model and transcription language selection
+- Realtime transcription with ElevenLabs Scribe v3 Live, with Groq Whisper as an alternative engine and as a last-resort fallback
+- Key terms for names and jargon the model should recognise, and optional removal of filler sounds
+- API key setup and connection test for both engines
+- Transcription language selection
 - Local transcription history with search, favorites, copy, and delete
 - Usage stats and visual analytics
 - Italian and English interface
@@ -30,7 +49,7 @@ That is the whole architectural idea, and everything else follows from it. Recor
 ## Usage
 
 1. Open the settings window from the menu bar icon.
-2. Add your Groq API key and test the connection.
+2. Add your ElevenLabs API key (or a Groq one) and test the connection.
 3. Grant the three macOS permissions the app asks for (see below).
 4. Hold `fn`, speak, release. The text lands where your cursor is.
 
@@ -70,7 +89,7 @@ If a grant ends up in an inconsistent state, `tccutil reset Accessibility com.th
 - macOS 14 or later
 - Node.js and npm
 - Rust toolchain
-- A Groq API key
+- An ElevenLabs API key for realtime transcription, or a Groq API key
 
 ## Development
 
@@ -99,6 +118,16 @@ cd tools && python3 prove.py
 ```
 
 See `tools/README.md` for setup and for the scenarios it covers.
+
+The realtime client can also be exercised on its own, with a WAV file in place of the microphone, which needs no speakers and no system permissions:
+
+```bash
+cd src-tauri
+ELEVENLABS_API_KEY=... SCRIBE_WAV=/path/to/sentence.wav \
+  cargo test --lib scribe::tests::dal_vivo -- --ignored --nocapture
+```
+
+`cargo test --lib` runs the unit tests, which need neither a key nor a network.
 
 ## Platform support
 

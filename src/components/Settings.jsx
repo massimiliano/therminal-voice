@@ -13,6 +13,8 @@ import UsageAnalytics from "./UsageAnalytics";
 import { useI18n } from "../i18n/useI18n";
 import {
   DEFAULT_SETTINGS_SECTIONS,
+  ENGINES,
+  resolveEngine,
   TRANSCRIPTION_LANGUAGES,
   UI_LANGUAGES,
   WHISPER_MODELS,
@@ -21,6 +23,7 @@ import { listAudioInputDevices } from "../lib/audioDevices";
 import { formatShortcut, IS_MAC } from "../lib/platform";
 import { logDebug } from "../lib/debugLog";
 import { testGroqConnection } from "../lib/groq";
+import { testScribeConnection } from "../lib/scribe";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useStatsStore } from "../stores/statsStore";
 
@@ -439,6 +442,8 @@ function Settings() {
   const toggleSettingsSection = useSettingsStore((state) => state.toggleSettingsSection);
   const [showApiKey, setShowApiKey] = useState(false);
   const [testState, setTestState] = useState({ status: "idle", message: "" });
+  const [showScribeKey, setShowScribeKey] = useState(false);
+  const [scribeTestState, setScribeTestState] = useState({ status: "idle", message: "" });
   const [shortcutCaptureTarget, setShortcutCaptureTarget] = useState(null);
   const [capturePreview, setCapturePreview] = useState("");
   const [audioDevices, setAudioDevices] = useState([]);
@@ -746,6 +751,16 @@ function Settings() {
     testState.status === "loading"
       ? t("settings.statuses.testing")
       : testState.message;
+  const scribeTestTone =
+    scribeTestState.status === "success"
+      ? "text-vp-success"
+      : scribeTestState.status === "error"
+        ? "text-vp-warning"
+        : "text-vp-muted";
+  // Il motore che il lato nativo usera davvero, anche quando non e mai stato
+  // scelto: la finestra non deve mostrare una cosa mentre l'app ne fa un'altra.
+  const engine = resolveEngine(settings);
+  const activeKey = engine === "elevenlabs" ? settings.elevenLabsApiKey : settings.apiKey;
   const isSectionOpen = (section) =>
     settingsSections?.[section] ?? DEFAULT_SETTINGS_SECTIONS[section];
   const settingsGridClass = "grid grid-cols-1 gap-4 xl:grid-cols-12";
@@ -771,13 +786,130 @@ function Settings() {
           eyebrow={t("settings.sections.apiEyebrow")}
           title={t("settings.sections.apiTitle")}
           description={t("settings.sections.apiDescription")}
-          aside={<span className="vp-pill">{settings.apiKey.trim() ? t("common.ready") : t("common.actionRequired")}</span>}
+          aside={<span className="vp-pill">{activeKey.trim() ? t("common.ready") : t("common.actionRequired")}</span>}
           isOpen={isSectionOpen("api")}
           onToggle={() => toggleSettingsSection("api")}
         >
           <div className={settingsGridClass}>
+            <div className="xl:col-span-12">
+              <InputShell
+                label={t("settings.labels.engine")}
+                hint={t(`settings.labels.engineHint.${engine}`)}
+              >
+                <select
+                  value={engine}
+                  onChange={(event) => settings.setEngine(event.target.value)}
+                  className="vp-select"
+                >
+                  {ENGINES.map((item) => (
+                    <option key={item.id} value={item.id} className="bg-vp-surface">
+                      {t(`models.engines.${item.id}`)}
+                    </option>
+                  ))}
+                </select>
+              </InputShell>
+            </div>
+
             <div className="xl:col-span-8">
-              <InputShell label={t("settings.labels.apiKey")} hint={t("settings.labels.apiKeyHint")}>
+              <InputShell
+                label={t("settings.labels.elevenLabsApiKey")}
+                hint={t("settings.labels.apiKeyHint")}
+              >
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <input
+                    type={showScribeKey ? "text" : "password"}
+                    value={settings.elevenLabsApiKey}
+                    onChange={(event) => settings.setElevenLabsApiKey(event.target.value)}
+                    placeholder="sk_..."
+                    className="vp-input"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowScribeKey((value) => !value)}
+                    className="vp-btn-ghost shrink-0"
+                  >
+                    {showScribeKey ? t("common.hide") : t("common.show")}
+                  </button>
+                </div>
+              </InputShell>
+            </div>
+
+            <div className="xl:col-span-4">
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!settings.elevenLabsApiKey.trim()) {
+                    setScribeTestState({ status: "error", message: t("errors.enterApiKeyFirst") });
+                    return;
+                  }
+
+                  try {
+                    setScribeTestState({ status: "loading", message: t("settings.statuses.testing") });
+                    await testScribeConnection(settings.elevenLabsApiKey.trim());
+                    setScribeTestState({
+                      status: "success",
+                      message: t("settings.statuses.scribeConnectionSuccessful"),
+                    });
+                  } catch (error) {
+                    setScribeTestState({
+                      status: "error",
+                      message: error.message || t("errors.connectionFailed"),
+                    });
+                  }
+                }}
+                className={`${engine === "elevenlabs" ? "vp-btn-primary" : "vp-btn-secondary"} min-h-[84px] w-full`}
+              >
+                {t("settings.actions.testConnection")}
+              </button>
+            </div>
+
+            {scribeTestState.message ? (
+              <p className={`text-sm xl:col-span-12 ${scribeTestTone}`}>{scribeTestState.message}</p>
+            ) : null}
+
+            {engine === "elevenlabs" ? (
+              <>
+                <div className="xl:col-span-12">
+                  <InputShell
+                    label={t("settings.labels.keyterms")}
+                    hint={t("settings.labels.keytermsHint")}
+                  >
+                    <textarea
+                      value={settings.keyterms}
+                      onChange={(event) => settings.setKeyterms(event.target.value)}
+                      placeholder={"Claude Code\nVercel\nMassimiliano"}
+                      spellCheck={false}
+                      className="vp-textarea"
+                    />
+                  </InputShell>
+                </div>
+
+                <div className="vp-card flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between xl:col-span-12">
+                  <div>
+                    <p className="text-sm font-semibold text-vp-text">
+                      {t("settings.labels.cleanFillers")}
+                    </p>
+                    <p className="mt-1 text-sm leading-6 text-vp-muted">
+                      {t("settings.labels.cleanFillersDescription")}
+                    </p>
+                  </div>
+                  <Toggle
+                    checked={settings.cleanFillers}
+                    onClick={() => settings.setCleanFillers(!settings.cleanFillers)}
+                  />
+                </div>
+              </>
+            ) : null}
+
+            <div className="xl:col-span-8">
+              <InputShell
+                label={t("settings.labels.apiKey")}
+                hint={t(
+                  engine === "elevenlabs"
+                    ? "settings.labels.groqKeyReserveHint"
+                    : "settings.labels.apiKeyHint",
+                )}
+              >
                 <div className="flex flex-col gap-3 sm:flex-row">
                   <input
                     type={showApiKey ? "text" : "password"}
@@ -817,7 +949,7 @@ function Settings() {
                     });
                   }
                 }}
-                className="vp-btn-primary min-h-[84px] w-full"
+                className={`${engine === "groq" ? "vp-btn-primary" : "vp-btn-secondary"} min-h-[84px] w-full`}
               >
                 {t("settings.actions.testConnection")}
               </button>

@@ -1,7 +1,7 @@
 [package]
 name = "therminal-voice"
-version = "0.1.13"
-description = "Hold to record, transcribe with Groq, optionally rewrite, and paste."
+version = "0.2.0"
+description = "Hold to dictate: streamed to ElevenLabs Scribe while you speak, pasted where the cursor is."
 authors = ["Therminal Voice"]
 edition = "2021"
 
@@ -30,7 +30,17 @@ tauri-plugin-notification = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-store = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+# La dettatura in tempo reale viaggia su un WebSocket verso ElevenLabs Scribe:
+# l'audio parte mentre si parla, cosi al rilascio del tasto il testo e gia quasi
+# pronto. Il TLS resta rustls con il provider ring dichiarato a mano, lo stesso
+# di reqwest: lasciarlo scegliere da solo va in panico appena una dipendenza ne
+# porta dentro un secondo.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+base64 = "0.22"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-autostart = "2.5.1"

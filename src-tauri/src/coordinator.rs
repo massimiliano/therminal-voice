@@ -25,7 +25,12 @@ use std::{
 
 use tauri::AppHandle;
 
-use crate::{config, groq, history, logger::log_debug, overlay};
+use crate::{
+    config::{self, Engine},
+    groq, history,
+    logger::log_debug,
+    overlay, scribe,
+};
 
 /// Due pressioni piu ravvicinate di cosi sono un rimbalzo del contatto, non due
 /// gesti. Senza questa soglia un rimbalzo apre e chiude una dettatura a vuoto.
@@ -97,7 +102,12 @@ pub enum Command {
 }
 
 pub enum Outcome {
-    Inserted { text: String, duration_ms: u64 },
+    Inserted {
+        text: String,
+        duration_ms: u64,
+        /// Quanto ha aspettato l'utente fra il rilascio e il testo.
+        transcription_ms: u64,
+    },
     Failed(String),
 }
 
@@ -132,7 +142,7 @@ pub fn is_ready(app: &AppHandle) -> bool {
         }
     }
 
-    !config::load(app).api_key.trim().is_empty()
+    !config::load(app).active_key().is_empty()
 }
 
 /// Tiene aggiornato l'indicatore di riposo senza che l'utente debba riavviare.
@@ -195,6 +205,10 @@ pub fn start(app: AppHandle) {
             let mut pending_release: Option<Instant> = None;
             let mut stage_deadline: Option<Instant> = None;
             let mut recording_since: Option<Instant> = None;
+            // La sessione in tempo reale della dettatura in corso. La possiede
+            // questo thread come tutto il resto: nasce alla pressione, e al
+            // rilascio passa alla pipeline oppure viene abbandonata qui.
+            let mut live: Option<scribe::LiveSession> = None;
 
             log_debug("coordinatore avviato");
             start_readiness_watcher(app.clone());
@@ -244,6 +258,7 @@ pub fn start(app: AppHandle) {
                                 &mut stage,
                                 &mut stage_deadline,
                                 &mut recording_since,
+                                &mut live,
                             );
                         }
                         continue;
@@ -314,6 +329,7 @@ pub fn start(app: AppHandle) {
                                         // vecchio non va piu consegnato.
                                         stage = Stage::Recording;
                                         recording_since = Some(Instant::now());
+                                        live = start_live_session(&app, live.take());
                                         start_level_ticker(app.clone());
                                         overlay::publish_recording(&app, 0);
                                         log_debug("coordinatore: registrazione avviata");
@@ -352,6 +368,9 @@ pub fn start(app: AppHandle) {
                                 log_debug(format!("coordinatore: dettatura annullata ({reason})"));
                                 stop_level_ticker();
                                 let _ = crate::macos::audio::stop_capture();
+                                if let Some(session) = live.take() {
+                                    session.abort();
+                                }
                                 recording_since = None;
                                 GENERATION.fetch_add(1, Ordering::SeqCst);
                                 stage = Stage::Idle;
@@ -424,7 +443,11 @@ pub fn start(app: AppHandle) {
                         let da_mostrare = stage == Stage::Working;
 
                         match outcome {
-                            Outcome::Inserted { text, duration_ms } => {
+                            Outcome::Inserted {
+                                text,
+                                duration_ms,
+                                transcription_ms,
+                            } => {
                                 log_debug(format!(
                                     "coordinatore: inserito, {} caratteri",
                                     text.chars().count()
@@ -432,7 +455,7 @@ pub fn start(app: AppHandle) {
                                 // La cronologia si scrive sempre: la dettatura e
                                 // riuscita, e questo non dipende da cosa sta
                                 // facendo l'utente adesso.
-                                history::record(&app, &text, duration_ms);
+                                history::record(&app, &text, duration_ms, transcription_ms);
 
                                 if da_mostrare {
                                     overlay::publish_done(&app);
@@ -461,12 +484,55 @@ pub fn start(app: AppHandle) {
         .expect("thread del coordinatore");
 }
 
+/// Apre la sessione in tempo reale per la dettatura che comincia adesso.
+///
+/// Si apre alla pressione e non al rilascio: la connessione costa tre o quattro
+/// decimi di secondo, e spesi mentre l'utente sta gia parlando non li paga
+/// nessuno. L'audio registrato nel frattempo non si perde, parte tutto insieme
+/// appena la connessione e pronta.
+///
+/// Restituisce `None` quando il motore scelto non e in tempo reale, o manca la
+/// chiave: in quel caso la pipeline fara tutto al rilascio, come prima.
+fn start_live_session(
+    app: &AppHandle,
+    previous: Option<scribe::LiveSession>,
+) -> Option<scribe::LiveSession> {
+    // Non dovrebbe essercene una: quella di prima e passata alla pipeline al
+    // rilascio. Se c'e, e rimasta appesa, e lasciarla aperta terrebbe viva una
+    // connessione che nessuno ascolta piu.
+    if let Some(session) = previous {
+        session.abort();
+    }
+
+    let config = config::load(app);
+
+    if config.engine != Engine::ElevenLabs || config.elevenlabs_api_key.trim().is_empty() {
+        return None;
+    }
+
+    let mut cursor = 0usize;
+
+    Some(scribe::LiveSession::start(scribe_options(&config), move || {
+        crate::macos::audio::drain_pcm16(&mut cursor)
+    }))
+}
+
+fn scribe_options(config: &config::Config) -> scribe::Options {
+    scribe::Options {
+        api_key: config.elevenlabs_api_key.clone(),
+        language: config.language.clone(),
+        keyterms: config.keyterms.clone(),
+        clean_fillers: config.clean_fillers,
+    }
+}
+
 /// Chiude la registrazione e consegna il resto alla pipeline.
 fn finish_recording(
     app: &AppHandle,
     stage: &mut Stage,
     stage_deadline: &mut Option<Instant>,
     recording_since: &mut Option<Instant>,
+    live: &mut Option<scribe::LiveSession>,
 ) {
     stop_level_ticker();
 
@@ -482,6 +548,9 @@ fn finish_recording(
             "coordinatore: gesto troppo breve ({} ms), scartato",
             elapsed.as_millis()
         ));
+        if let Some(session) = live.take() {
+            session.abort();
+        }
         *stage = Stage::Idle;
         *stage_deadline = None;
         overlay::publish_idle(app, is_ready(app));
@@ -493,9 +562,14 @@ fn finish_recording(
             *stage = Stage::Working;
             *stage_deadline = Some(Instant::now() + PIPELINE_WATCHDOG);
             overlay::publish_working(app);
-            spawn_pipeline(app.clone(), result.wav, result.duration_ms);
+            spawn_pipeline(app.clone(), result, live.take());
         }
         Err(error) => {
+            // Silenzio o microfono muto: quello che la sessione ha sentito non
+            // e parlato, e il suo testo non va aspettato.
+            if let Some(session) = live.take() {
+                session.abort();
+            }
             *stage = Stage::Showing;
             *stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
             overlay::publish_error(app, &user_message(&error));
@@ -528,9 +602,93 @@ fn user_message(error: &str) -> String {
     error.to_string()
 }
 
-/// Trascrive, riscrive, inserisce. Gira fuori dal coordinatore, che deve restare
-/// libero di ricevere comandi mentre questo lavora.
-fn spawn_pipeline(app: AppHandle, wav: Vec<u8>, duration_ms: u64) {
+/// Dal parlato al testo, con il motore scelto e le sue riserve.
+///
+/// Con ElevenLabs le strade sono tre, in ordine. La sessione in tempo reale ha
+/// gia quasi tutto l'audio e risponde in un paio di decimi. Se non puo dare un
+/// testo intero (non e partita, e caduta, o la dettatura e andata oltre il
+/// limite senza una pausa di fine frase) la stessa registrazione viene
+/// trascritta tutta insieme. Se anche quella fallisce e c'e una chiave Groq, si
+/// usa Groq: un credito esaurito o un servizio giu non devono costare la frase
+/// a chi l'ha appena detta.
+///
+/// Restituisce il testo e il nome della strada che l'ha prodotto, per il log.
+async fn transcribe(
+    config: &config::Config,
+    capture: crate::macos::audio::CaptureResult,
+    live: Option<scribe::LiveSession>,
+) -> Result<(String, &'static str), String> {
+    let crate::macos::audio::CaptureResult { wav, pcm, .. } = capture;
+
+    if config.engine == Engine::Groq {
+        if let Some(session) = live {
+            session.abort();
+        }
+
+        if config.groq_api_key.trim().is_empty() {
+            return Err("Manca la chiave API di Groq.".to_string());
+        }
+
+        return groq::transcribe(wav, &config.groq_api_key, &config.whisper_model, &config.language)
+            .await
+            .map(|text| (text, "groq"));
+    }
+
+    if config.elevenlabs_api_key.trim().is_empty() {
+        return Err("Manca la chiave API di ElevenLabs.".to_string());
+    }
+
+    let options = scribe_options(config);
+
+    if let Some(session) = live {
+        match session.finish(pcm).await {
+            Ok(result) if !result.text.trim().is_empty() => {
+                log_debug(format!(
+                    "pipeline: tempo reale, conferma dopo {} ms, {} segmenti",
+                    result.wait_ms, result.segments
+                ));
+                return Ok((result.text, "scribe in tempo reale"));
+            }
+            // Il controllo sul parlato ha gia detto che una voce c'era: un testo
+            // vuoto qui merita una seconda opinione prima di dire all'utente
+            // che non ha detto niente.
+            Ok(_) => log_debug("pipeline: tempo reale senza testo, passo alla riserva"),
+            Err(error) => log_debug(format!(
+                "pipeline: tempo reale non disponibile ({error}), passo alla riserva"
+            )),
+        }
+    }
+
+    // Una copia della registrazione solo se c'e un'ultima strada che potrebbe
+    // servirsene.
+    let reserve = (!config.groq_api_key.trim().is_empty()).then(|| wav.clone());
+
+    match scribe::transcribe_batch(wav, &options).await {
+        Ok(text) => Ok((text, "scribe intero")),
+        Err(error) => match reserve {
+            Some(wav) => {
+                log_debug(format!(
+                    "pipeline: ElevenLabs non disponibile ({error}), passo a Groq"
+                ));
+                groq::transcribe(wav, &config.groq_api_key, &config.whisper_model, &config.language)
+                    .await
+                    .map(|text| (text, "groq di riserva"))
+                    // Il primo errore e quello che spiega il guasto: Groq era
+                    // solo il tentativo di salvare la frase.
+                    .map_err(|_| error)
+            }
+            None => Err(error),
+        },
+    }
+}
+
+/// Trascrive e inserisce. Gira fuori dal coordinatore, che deve restare libero
+/// di ricevere comandi mentre questo lavora.
+fn spawn_pipeline(
+    app: AppHandle,
+    capture: crate::macos::audio::CaptureResult,
+    live: Option<scribe::LiveSession>,
+) {
     let generation = GENERATION.load(Ordering::SeqCst);
 
     tauri::async_runtime::spawn(async move {
@@ -538,25 +696,11 @@ fn spawn_pipeline(app: AppHandle, wav: Vec<u8>, duration_ms: u64) {
         let still_wanted = || GENERATION.load(Ordering::SeqCst) == generation;
 
         let config = config::load(&app);
-
-        if config.api_key.trim().is_empty() {
-            send(Command::Finished(Outcome::Failed(
-                "Manca la chiave API di Groq.".to_string(),
-            )));
-            return;
-        }
-
+        let duration_ms = capture.duration_ms;
         let started = Instant::now();
 
-        let transcript = match groq::transcribe(
-            wav,
-            &config.api_key,
-            &config.whisper_model,
-            &config.language,
-        )
-        .await
-        {
-            Ok(text) => text,
+        let (transcript, route) = match transcribe(&config, capture, live).await {
+            Ok(result) => result,
             Err(error) => {
                 send(Command::Finished(Outcome::Failed(error)));
                 return;
@@ -570,9 +714,10 @@ fn spawn_pipeline(app: AppHandle, wav: Vec<u8>, duration_ms: u64) {
             return;
         }
 
+        let transcription_ms = started.elapsed().as_millis() as u64;
+
         log_debug(format!(
-            "pipeline: trascritto in {} ms, {} caratteri",
-            started.elapsed().as_millis(),
+            "pipeline: trascritto in {transcription_ms} ms con {route}, {} caratteri",
             transcript.chars().count()
         ));
 
@@ -596,6 +741,7 @@ fn spawn_pipeline(app: AppHandle, wav: Vec<u8>, duration_ms: u64) {
             Ok(()) => send(Command::Finished(Outcome::Inserted {
                 text: final_text,
                 duration_ms,
+                transcription_ms,
             })),
             Err(error) => send(Command::Finished(Outcome::Failed(format!(
                 "{error} Il testo e rimasto negli appunti."

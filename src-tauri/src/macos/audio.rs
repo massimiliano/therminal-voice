@@ -60,6 +60,11 @@ fn stream_stop_slot() -> &'static Mutex<Option<std::sync::mpsc::Sender<()>>> {
 pub struct CaptureResult {
     /// WAV completo, pronto da caricare.
     pub wav: Vec<u8>,
+    /// Gli stessi campioni del WAV, senza intestazione. Servono alla dettatura
+    /// in tempo reale, che al rilascio deve spedire solo la coda non ancora
+    /// partita.
+    #[serde(skip)]
+    pub pcm: Vec<i16>,
     pub duration_ms: u64,
     pub sample_count: usize,
 }
@@ -342,7 +347,72 @@ enum InputVerdict {
     TooShort,
 }
 
-fn encode_wav(samples: &[f32]) -> Result<Vec<u8>, String> {
+fn to_pcm16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
+}
+
+/// Un campione dell'uscita a 16 kHz, calcolato sul buffer grezzo del microfono.
+///
+/// E la stessa interpolazione di `resample_to_target` applicata a un indice
+/// solo, e deve restare tale: la dettatura in tempo reale spedisce i campioni
+/// man mano con questa, poi al rilascio spedisce la coda presa dalla
+/// registrazione intera, ricampionata con l'altra. Se le due non coincidessero
+/// campione per campione, nel punto di giunzione ci sarebbe un salto.
+fn resampled_at(raw: &[f32], channels: usize, source_rate: u32, index: usize) -> Option<f32> {
+    let frames = raw.len() / channels;
+    let mono = |frame: usize| -> f32 {
+        let start = frame * channels;
+        raw[start..start + channels].iter().sum::<f32>() / channels as f32
+    };
+
+    if source_rate == TARGET_SAMPLE_RATE {
+        return (index < frames).then(|| mono(index));
+    }
+
+    let ratio = TARGET_SAMPLE_RATE as f64 / source_rate as f64;
+    let position = index as f64 / ratio;
+    let left = position.floor() as usize;
+
+    // Serve anche il campione a destra: finche non e arrivato, questo punto
+    // dell'uscita non e ancora calcolabile e lo si lascia al giro dopo.
+    if left + 1 >= frames {
+        return None;
+    }
+
+    let fraction = (position - left as f64) as f32;
+    Some(mono(left) * (1.0 - fraction) + mono(left + 1) * fraction)
+}
+
+/// Quello che il microfono ha registrato dall'ultima lettura, gia a 16 kHz.
+///
+/// `cursor` e il numero di campioni gia consegnati e lo aggiorna chi chiama.
+/// Senza registrazione in corso restituisce niente: la coda la porta il
+/// risultato di `stop_capture`.
+pub fn drain_pcm16(cursor: &mut usize) -> Vec<i16> {
+    let Ok(slot) = recorder_slot().lock() else {
+        return Vec::new();
+    };
+    let Some(recorder) = slot.as_ref() else {
+        return Vec::new();
+    };
+
+    let channels = recorder.source_channels.max(1) as usize;
+    let mut output = Vec::new();
+
+    while let Some(sample) = resampled_at(
+        &recorder.samples,
+        channels,
+        recorder.source_sample_rate,
+        *cursor,
+    ) {
+        output.push(to_pcm16(sample));
+        *cursor += 1;
+    }
+
+    output
+}
+
+fn encode_wav(samples: &[i16]) -> Result<Vec<u8>, String> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: TARGET_SAMPLE_RATE,
@@ -356,9 +426,8 @@ fn encode_wav(samples: &[f32]) -> Result<Vec<u8>, String> {
             hound::WavWriter::new(&mut buffer, spec).map_err(|error| error.to_string())?;
 
         for sample in samples {
-            let clamped = sample.clamp(-1.0, 1.0);
             writer
-                .write_sample((clamped * i16::MAX as f32) as i16)
+                .write_sample(*sample)
                 .map_err(|error| error.to_string())?;
         }
 
@@ -403,7 +472,8 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
         }
     }
 
-    let wav = encode_wav(&resampled)?;
+    let pcm: Vec<i16> = resampled.iter().map(|sample| to_pcm16(*sample)).collect();
+    let wav = encode_wav(&pcm)?;
 
     log_debug(format!(
         "cattura chiusa: {} campioni, {duration_ms} ms, {} byte",
@@ -413,6 +483,7 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
 
     Ok(CaptureResult {
         wav,
+        pcm,
         duration_ms,
         sample_count: resampled.len(),
     })
@@ -499,6 +570,43 @@ mod tests {
         let livelli = vec![0.00002; 90];
 
         assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::DeadInput);
+    }
+
+    /// La garanzia su cui si regge la giunzione fra streaming e coda: leggere a
+    /// pezzi mentre il buffer cresce da gli stessi campioni che ricampionare
+    /// tutto alla fine. Provata sulle frequenze dei microfoni veri, stereo
+    /// compreso, con pezzi di misura irregolare come quelli di cpal.
+    #[test]
+    fn la_lettura_a_pezzi_coincide_con_quella_intera() {
+        for (rate, channels) in [(48_000u32, 1usize), (44_100, 1), (44_100, 2), (16_000, 1), (96_000, 2)] {
+            let frames = rate as usize * 2 + 137;
+            let raw: Vec<f32> = (0..frames * channels)
+                .map(|i| ((i as f32 * 0.013).sin() * 0.6) + ((i % 7) as f32 * 0.01))
+                .collect();
+
+            let intero: Vec<i16> = resample_to_target(&downmix_to_mono(&raw, channels as u16), rate)
+                .iter()
+                .map(|sample| to_pcm16(*sample))
+                .collect();
+
+            let mut a_pezzi: Vec<i16> = Vec::new();
+            let mut arrivati = 0usize;
+            let mut cursor = 0usize;
+
+            while arrivati < raw.len() {
+                arrivati = (arrivati + 941 * channels).min(raw.len());
+                while let Some(sample) = resampled_at(&raw[..arrivati], channels, rate, cursor) {
+                    a_pezzi.push(to_pcm16(sample));
+                    cursor += 1;
+                }
+            }
+
+            // Quello che lo streaming ha spedito e un prefisso esatto della
+            // registrazione intera, e la coda che resta e corta.
+            assert!(a_pezzi.len() <= intero.len(), "{rate} Hz, {channels} canali");
+            assert_eq!(a_pezzi[..], intero[..a_pezzi.len()], "{rate} Hz, {channels} canali");
+            assert!(intero.len() - a_pezzi.len() <= 2, "{rate} Hz, {channels} canali");
+        }
     }
 
     #[test]

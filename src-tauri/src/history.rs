@@ -247,7 +247,7 @@ pub fn last_text() -> Option<String> {
 /// nemmeno passare dal comando che la webview usava per scrivere la cronologia.
 /// Un errore qui non deve costare la dettatura: il testo e gia stato inserito,
 /// e perderne la traccia e molto meno grave che far vedere un errore.
-pub fn record(app: &AppHandle, text: &str, recording_ms: u64) {
+pub fn record(app: &AppHandle, text: &str, recording_ms: u64, transcription_ms: u64) {
     let word_count = text.split_whitespace().count() as i64;
 
     let result = save_history_entry(
@@ -257,7 +257,7 @@ pub fn record(app: &AppHandle, text: &str, recording_ms: u64) {
             word_count,
             recording_ms: recording_ms as i64,
             rewrite_ms: 0,
-            transcription_ms: 0,
+            transcription_ms: transcription_ms as i64,
         },
     );
 
