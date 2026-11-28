@@ -22,6 +22,10 @@ swiftc -O finestre.swift  -o winck
 # Due frasi registrate, che il microfono sentira dagli altoparlanti.
 say -v Alice -o prova1.aiff "Questo è un test di dettatura per verificare che la trascrizione funzioni correttamente."
 say -v Alice -o prova2.aiff "Seconda prova, con una frase diversa per distinguere le due trascrizioni."
+
+# Una dettatura da mezzo minuto, sei frasi con una pausa fra l'una e l'altra.
+# Le frasi stanno in prove.py, che poi controlla che siano arrivate tutte.
+python3 -c "import prove, subprocess; subprocess.run(['say', '-v', 'Alice', '-o', 'prova-lunga.aiff', ' [[slnc 600]] '.join(prove.FRASI_LUNGHE)], check=True)"
 ```
 
 Se `swiftc` si rifiuta chiedendo la licenza Xcode, usa la toolchain dei Command
@@ -51,6 +55,8 @@ python3 prove.py singola pill    # solo quelli indicati
 | `dopo-errore` | una dettatura muta non deve rovinare quella dopo |
 | `tocco` | un tocco brevissimo non inserisce niente e non e un errore |
 | `rimbalzo` | il dito si allenta a meta frase, la dettatura non si spezza |
+| `lunga` | mezzo minuto di fila arriva intero, inizio e fine compresi |
+| `annulla` | fn piu un altro tasto abbandona il gesto, e il testo non arriva |
 | `pill` | presente a riposo e in dettatura, fasi corrette |
 | `prontezza` | l'app dichiara da sola se e pronta a dettare |
 | `appunti` | il contenuto degli appunti dell'utente sopravvive |
@@ -70,3 +76,50 @@ analisi parlato: fondo 0.0001, soglia 0.0200, frame attivi 0
 ```
 
 `frame attivi 0` significa che il microfono ha registrato silenzio digitale.
+
+## Due volte il banco ha mentito, e come
+
+La prima: `tasti` spediva l'evento del tasto e terminava subito. Ogni tanto il
+processo finiva prima che l'evento fosse consegnato, e l'evento spariva. Da
+fuori sembrava un guasto dell'app: una pressione di fn mai arrivata, oppure un
+rilascio perso che lasciava la dettatura aperta per mezzo minuto, tre eventi su
+ventidue in una corsa. Ora `tasti` aspetta sessanta millisecondi dopo ogni
+invio.
+
+La seconda: lo scenario `rimbalzo` lanciava `tasti` due volte, e fra il rilascio
+e la nuova pressione passava il tempo di avvio del secondo processo, piu del
+periodo di grazia che la prova voleva misurare. L'app trattava il rimbalzo come
+un rilascio vero, a ragione, e la frase arrivava spezzata. La prova passava lo
+stesso perche le bastavano quindici caratteri. Ora il rimbalzo e un comando
+solo, `tasti fnbounce`, con i due eventi a 25 millisecondi, e la prova pretende
+la frase intera.
+
+Vale come regola per il resto: una soglia larga su "e arrivato del testo" fa
+passare anche il testo sbagliato.
+
+## Provare il tempo reale senza altoparlanti
+
+Il client di ElevenLabs Scribe si prova anche con un file al posto del
+microfono, senza permessi di sistema e senza far rumore. E il modo piu rapido
+per controllare una modifica a `src-tauri/src/scribe.rs`:
+
+```bash
+cd ../src-tauri
+ELEVENLABS_API_KEY=... SCRIBE_WAV=/percorso/frase.wav \
+  cargo test --lib scribe::tests::dal_vivo -- --ignored --nocapture
+```
+
+Il file deve essere WAV mono a 16 kHz (`afconvert -f WAVE -d LEI16@16000 -c 1
+frase.aiff frase.wav`). L'audio viene consegnato al ritmo reale, quindi la prova
+dura quanto il file. Stampa l'attesa dopo il rilascio, il numero di segmenti e
+il testo; se lo streaming rinuncia, dice perche e prova la strada di riserva.
+`SCRIBE_KEYTERMS=a,b,c` passa i termini da riconoscere.
+
+Due script fanno il resto, entrambi con le chiavi nelle variabili d'ambiente:
+
+- `sonda-scribe.mjs` spedisce un file e stampa ogni messaggio del servizio con
+  il suo istante. E lo strumento con cui sono stati trovati i comportamenti non
+  documentati descritti in `docs/TEMPO-REALE.md`, e serve a ricontrollarli
+  quando il modello cambia.
+- `confronto-motori.mjs` misura attesa e parole sbagliate di piu motori sullo
+  stesso audio.

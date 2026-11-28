@@ -25,6 +25,18 @@ LOG = Path.home() / "Library/Logs/com.therminal.voice/therminal-voice-debug.log"
 BERSAGLIO_OUT = Path("/tmp/bersaglio.txt")
 AUDIO = [QUI / "prova1.aiff", QUI / "prova2.aiff"]
 
+# Una dettatura piu lunga del segmento che il tempo reale puo tenere aperto.
+# Le pause fra una frase e l'altra sono dove l'app puo confermare a meta.
+AUDIO_LUNGO = QUI / "prova-lunga.aiff"
+FRASI_LUNGHE = [
+    "Apri il file di configurazione e controlla che la chiave sia quella giusta.",
+    "Poi rifai la build firmata e installala nella cartella delle applicazioni.",
+    "Scrivi a Massimiliano che il rilascio è andato bene e che domani sistemiamo il dominio.",
+    "Controlla se le modifiche sono state salvate e apri una richiesta di revisione.",
+    "Ricordati di aggiornare la documentazione con le misure che abbiamo fatto oggi.",
+    "Alla fine riavvia l'applicazione e verifica che la dettatura funzioni come prima.",
+]
+
 VERDE = "\033[32m"; ROSSO = "\033[31m"; GIALLO = "\033[33m"; GRIGIO = "\033[90m"; FINE = "\033[0m"
 
 
@@ -194,16 +206,83 @@ def scenario_rimbalzo_del_tasto():
     time.sleep(0.25)
     proc = subprocess.Popen(["afplay", str(AUDIO[0])])
     time.sleep(0.8)
-    tasti("fnup")          # rimbalzo
-    time.sleep(0.03)
-    tasti("fndown")        # torna giu entro il periodo di grazia
+    # Su e giu dentro un processo solo, a 25 ms: con due lanci separati la
+    # distanza la decideva il tempo di avvio del secondo, e superava il periodo
+    # di grazia. La prova passava lo stesso, perche bastavano quindici
+    # caratteri, mentre la frase arrivava spezzata in due.
+    tasti("fnbounce")
     proc.wait()
     time.sleep(0.6)
     tasti("fnup")
     testo = attendi_testo()
-    if len(testo) < 15:
+    time.sleep(1.5)  # una seconda meta, se la dettatura si e spezzata, arriva qui
+    testo = leggi_bersaglio().strip()
+    # La frase intera, non un pezzo: una dettatura spezzata dal rimbalzo lascia
+    # comunque del testo, ed e proprio il caso che questa prova deve vedere.
+    if len(testo) < 60:
         return False, f"il rimbalzo ha spezzato la dettatura: {testo!r}"
     return True, f"dettatura integra, {len(testo)} caratteri"
+
+
+def scenario_dettatura_lunga():
+    """Quaranta secondi di fila. Oltre i ventisei il tempo reale non puo tenere
+    tutto in un segmento solo: o conferma a una pausa di fine frase, o passa
+    alla trascrizione intera. In tutti e due i casi il testo deve arrivare
+    completo: il guasto da cui guardarsi e una dettatura lunga che torna monca."""
+    if not AUDIO_LUNGO.exists():
+        return False, "manca prova-lunga.aiff: si genera come scritto nel README"
+
+    svuota_bersaglio()
+    inizio = log_lunghezza()
+    detta(AUDIO_LUNGO)
+    attendi_testo(timeout=45)
+    time.sleep(1.5)
+    testo = leggi_bersaglio().strip()
+
+    attese = sum(len(frase.split()) for frase in FRASI_LUNGHE)
+    trovate = len(testo.split())
+    via = re.search(r"trascritto in (\d+) ms con ([^,]+)", log_da(inizio))
+    come = f"{via.group(1)} ms con {via.group(2)}" if via else "strada non trovata nel log"
+
+    if trovate < attese * 0.9:
+        return False, f"testo incompleto: {trovate} parole su {attese} ({come})"
+    # L'inizio e la fine, non solo la quantita: il difetto del servizio oltre i
+    # trenta secondi restituisce l'inizio e perde il resto.
+    if "configurazione" not in testo or "riavvia" not in testo.lower():
+        return False, f"mancano l'inizio o la fine: {testo[:60]!r} ... {testo[-60:]!r}"
+    return True, f"{trovate} parole su {attese}, {come}"
+
+
+def scenario_annullamento():
+    """fn insieme a un altro tasto e una combinazione, non una dettatura: il
+    gesto va abbandonato e quello che e stato detto fin li non deve comparire.
+    Con il tempo reale c'e una sessione aperta verso il servizio che ha gia
+    ricevuto l'audio: deve essere chiusa senza che il suo testo arrivi."""
+    sentinella = "ANNULLATA-7"
+    svuota_bersaglio()
+    subprocess.run("pbcopy", input=sentinella, text=True, shell=True)
+    inizio = log_lunghezza()
+
+    tasti("fndown")
+    time.sleep(0.25)
+    proc = subprocess.Popen(["afplay", str(AUDIO[0])])
+    time.sleep(2.5)
+    tasti("cmdv-con-fn")   # un tasto premuto mentre fn e ancora giu
+    proc.wait()
+    tasti("fnup")
+    time.sleep(4)
+
+    testo = leggi_bersaglio().strip()
+    registro = log_da(inizio)
+
+    if "dettatura annullata" not in registro:
+        return False, "il log non mostra l'annullamento"
+    # Il Cmd+V sintetico puo incollare la sentinella oppure no, a seconda di
+    # come il campo legge un comando con fn nei flag. Non e quello che si
+    # misura: conta che della frase dettata non sia arrivato niente.
+    if testo not in ("", sentinella):
+        return False, f"dopo l'annullamento e arrivato del testo: {testo!r}"
+    return True, "gesto abbandonato, nessun testo inserito"
 
 
 def scenario_pill_visibile():
@@ -284,6 +363,8 @@ SCENARI = {
     "dopo-errore": scenario_dopo_un_errore,
     "tocco": scenario_tocco_accidentale,
     "rimbalzo": scenario_rimbalzo_del_tasto,
+    "lunga": scenario_dettatura_lunga,
+    "annulla": scenario_annullamento,
     "pill": scenario_pill_visibile,
     "prontezza": scenario_indicatore_di_prontezza,
     "appunti": scenario_appunti_intatti,

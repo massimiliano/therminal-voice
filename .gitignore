@@ -16,3 +16,10 @@ coverage/
 
 # Build artifacts macOS
 src-tauri/target/
+
+# Banco di prova: binari compilati e audio generato sul posto
+tools/bersaglio
+tools/tasti
+tools/winck
+tools/ripesca
+tools/*.aiff

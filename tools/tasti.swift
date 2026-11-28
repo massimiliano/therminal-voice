@@ -3,6 +3,11 @@
 // Sottocomandi:
 //   fndown            fn premuto (flagsChanged con maskSecondaryFn)
 //   fnup              fn rilasciato
+//   fnbounce          fn rilasciato e ripremuto dopo 25 ms: il dito che si
+//                     allenta un istante a meta frase. Sta in un comando solo
+//                     perche lanciare due processi mette fra i due eventi il
+//                     tempo di avvio del secondo, che da solo supera la soglia
+//                     che la prova vuole misurare.
 //   cmdv              Cmd+V con i soli flag di comando
 //   cmdv-con-fn       Cmd+V mentre fn risulta ancora premuto: riproduce il
 //                     fallimento classico delle app push-to-talk, dove il
@@ -18,13 +23,21 @@ func source() -> CGEventSource? {
     CGEventSource(stateID: .hidSystemState)
 }
 
-func postFlags(_ flags: CGEventFlags) {
+func postFlags(_ flags: CGEventFlags, settle: Bool = true) {
     guard let src = source(),
           let ev = CGEvent(keyboardEventSource: src, virtualKey: fnVirtualKey, keyDown: true)
     else { return }
     ev.type = .flagsChanged
     ev.flags = flags
     ev.post(tap: .cghidEventTap)
+    // L'evento parte verso il window server e questo processo finisce subito
+    // dopo: senza un attimo di attesa, ogni tanto finisce prima che l'evento sia
+    // stato consegnato, e l'evento sparisce. Si vedeva come una pressione mai
+    // arrivata o, peggio, come un rilascio mancato che lasciava la dettatura
+    // aperta per mezzo minuto: tre eventi persi su ventidue in una corsa.
+    if settle {
+        usleep(60_000)
+    }
 }
 
 func postCmdV(extraFlags: CGEventFlags) {
@@ -38,6 +51,7 @@ func postCmdV(extraFlags: CGEventFlags) {
     down.post(tap: .cghidEventTap)
     usleep(20_000)
     up.post(tap: .cghidEventTap)
+    usleep(60_000)
 }
 
 let command = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : ""
@@ -47,6 +61,10 @@ case "fndown":
     postFlags(.maskSecondaryFn)
 case "fnup":
     postFlags(CGEventFlags(rawValue: 0))
+case "fnbounce":
+    postFlags(CGEventFlags(rawValue: 0), settle: false)
+    usleep(25_000)
+    postFlags(.maskSecondaryFn)
 case "cmdv":
     postCmdV(extraFlags: CGEventFlags(rawValue: 0))
 case "cmdv-con-fn":
