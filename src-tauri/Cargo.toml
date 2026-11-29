@@ -1,6 +1,6 @@
 [package]
 name = "therminal-voice"
-version = "0.2.0"
+version = "0.5.0"
 description = "Hold to dictate: streamed to ElevenLabs Scribe while you speak, pasted where the cursor is."
 authors = ["Therminal Voice"]
 edition = "2021"
@@ -58,7 +58,7 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-core-foundation = { version = "0.3", features = ["CFMachPort", "CFRunLoop"] }
 objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventTypes"] }
-objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSResponder", "NSView", "NSPasteboard", "NSPasteboardItem", "NSColor"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSResponder", "NSView", "NSPasteboard", "NSPasteboardItem", "NSColor", "NSWorkspace", "NSRunningApplication"] }
 objc2-foundation = { version = "0.3", features = ["NSString"] }
 # La pill deve stare sopra tutto senza mai prendere il fuoco. Una NSWindow non puo
 # essere non attivante: quel comportamento appartiene a NSPanel con

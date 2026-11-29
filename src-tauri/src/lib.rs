@@ -1,17 +1,23 @@
 mod config;
 mod coordinator;
+mod failure;
 mod groq;
 mod history;
+mod keyterms;
 mod logger;
 mod overlay;
+mod pending;
+mod resample;
 mod scribe;
 #[cfg(target_os = "macos")]
 mod macos;
 
+use std::sync::OnceLock;
+
 use tauri::{
-    menu::{CheckMenuItem, Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager,
+    AppHandle, Manager, Wry,
 };
 
 use crate::history::{
@@ -20,7 +26,7 @@ use crate::history::{
 };
 use crate::logger::{append_debug_log, get_debug_log_path, init_debug_log, log_debug};
 
-fn show_settings_window(app: &AppHandle) {
+pub(crate) fn show_settings_window(app: &AppHandle) {
     if let Some(settings) = app.get_webview_window("settings") {
         if settings.is_minimized().unwrap_or(false) {
             let _ = settings.unminimize();
@@ -31,8 +37,35 @@ fn show_settings_window(app: &AppHandle) {
     }
 }
 
+/// La prima riga del menu della barra: dice se l'app puo dettare.
+///
+/// E il posto in cui si guarda quando qualcosa non va. La pill lo dice con un
+/// pallino, che pero non spiega; la finestra lo spiega, ma va aperta. Il menu
+/// sta in mezzo: un clic, e si legge.
+static TRAY_STATUS: OnceLock<MenuItem<Wry>> = OnceLock::new();
+
+pub fn set_tray_status(ready: bool) {
+    if let Some(item) = TRAY_STATUS.get() {
+        let _ = item.set_text(if ready {
+            "Pronta: tieni premuto fn e parla"
+        } else {
+            "Serve un intervento: apri la finestra"
+        });
+    }
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let settings_item = MenuItem::with_id(app, "settings", "Impostazioni", true, None::<&str>)?;
+    // Non si puo scegliere: e una riga da leggere, non un comando.
+    let status_item = MenuItem::with_id(app, "status", "Avvio…", false, None::<&str>)?;
+    let _ = TRAY_STATUS.set(status_item.clone());
+
+    let settings_item = MenuItem::with_id(
+        app,
+        "settings",
+        "Cronologia e impostazioni…",
+        true,
+        None::<&str>,
+    )?;
     // La pill sta sempre a schermo per dire che l'app e viva, ma un indicatore
     // fisso e utile finche non da fastidio: la critica piu ricorrente a Wispr
     // Flow e che la sua barra copre il pulsante Invia di Gmail. La via d'uscita
@@ -55,8 +88,20 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    let quit_item = MenuItem::with_id(app, "quit", "Esci", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings_item, &paste_item, &pill_item, &quit_item])?;
+    let quit_item =
+        MenuItem::with_id(app, "quit", "Esci da Therminal Voice", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status_item,
+            &PredefinedMenuItem::separator(app)?,
+            &paste_item,
+            &pill_item,
+            &PredefinedMenuItem::separator(app)?,
+            &settings_item,
+            &quit_item,
+        ],
+    )?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
@@ -142,6 +187,30 @@ async fn test_scribe_connection(api_key: String) -> Result<(), String> {
     crate::scribe::test_connection(&api_key).await
 }
 
+/// Propone i nomi propri piu frequenti nella cronologia, esclusi quelli che
+/// sono gia nella lista dei termini.
+#[tauri::command]
+fn suggest_keyterms(existing: String) -> Vec<crate::keyterms::Suggestion> {
+    let known = crate::config::parse_keyterms(&existing);
+    let texts = crate::history::recent_texts(5000);
+
+    crate::keyterms::suggest(&texts, &known, 12)
+}
+
+/// La pagina della pill ha finito di caricarsi e chiede lo stato corrente:
+/// quello pubblicato prima che fosse pronta ad ascoltare è andato perso.
+#[tauri::command]
+fn pill_ready(app: AppHandle) {
+    overlay::resend(&app);
+}
+
+/// Il tasto del mouse è sceso sulla pill. Se sia un clic o l'inizio di un
+/// trascinamento lo decide il lato nativo, che vede il rilascio.
+#[tauri::command]
+fn pill_pressed(app: AppHandle) {
+    overlay::pressed(&app);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let launched_from_autostart = std::env::args().any(|arg| arg == "--autostart");
@@ -171,6 +240,13 @@ pub fn run() {
             get_debug_log_path,
             quit_app,
             test_scribe_connection,
+            suggest_keyterms,
+            pill_ready,
+            pill_pressed,
+            #[cfg(target_os = "macos")]
+            crate::macos::paste::copy_text_to_clipboard,
+            #[cfg(target_os = "macos")]
+            crate::macos::audio::current_microphone,
             list_history_entries,
             get_usage_stats,
             reset_usage_stats,
@@ -216,13 +292,12 @@ pub fn run() {
             }
 
             // La pill si trascina, e dove la lascia l'utente ci deve restare
-            // anche dopo un riavvio. Quello che si sposta e la finestra, ma
-            // quello che l'utente vuole ritrovare al suo posto e la pill, che
-            // dentro la finestra sta al centro e cambia misura a ogni fase:
-            // percio si ricorda il centro, non l'angolo.
+            // anche dopo un riavvio. Quello che si sposta è la finestra, ma
+            // quello che l'utente vuole ritrovare al suo posto è la testina
+            // della pill: perciò si ricorda il suo centro, non l'angolo della
+            // finestra.
             #[cfg(target_os = "macos")]
             if let Some(pill) = app.get_webview_window(overlay::WINDOW_LABEL) {
-                let handle = app.handle().clone();
                 pill.on_window_event(move |event| {
                     if !matches!(event, tauri::WindowEvent::Moved(_)) {
                         return;
@@ -232,9 +307,10 @@ pub fn run() {
                         return;
                     }
 
-                    if let Some(anchor) = overlay::current_anchor(&handle) {
-                        overlay::save_anchor(&handle, anchor);
-                    }
+                    // Mentre la mano la sposta si annota e basta. I conti (dove
+                    // è finita la testina, da che parte srotolare il nastro)
+                    // si fanno una volta, quando il tasto viene rilasciato.
+                    overlay::note_user_move();
                 });
             }
 
@@ -280,7 +356,9 @@ pub fn run() {
             // di restare invisibile finche non si preme fn. Era quello il punto
             // cieco: senza indicatore, "l'app e viva" e "l'app e morta" hanno
             // esattamente lo stesso aspetto.
-            overlay::publish_idle(app.handle(), coordinator::is_ready(app.handle()));
+            let ready = coordinator::is_ready(app.handle());
+            overlay::publish_idle(app.handle(), ready);
+            set_tray_status(ready);
 
             log_debug("avvio completato");
 

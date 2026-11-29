@@ -51,24 +51,20 @@ class Recinto extends React.Component {
     }
 
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-10 text-center">
-        <p className="text-lg font-semibold text-vp-text">
-          Il pannello non si è aperto
-        </p>
-        <p className="max-w-lg text-sm leading-6 text-vp-muted">
+      <div className="tv-view" style={{ height: "100%", padding: "2rem" }}>
+        <h1 className="tv-title">Il pannello non si è aperto</h1>
+        <p className="tv-lede">
           La dettatura continua a funzionare: questa è solo la finestra delle
           impostazioni. L&apos;errore è stato scritto nel log.
         </p>
-        <code className="max-w-lg overflow-auto rounded-[12px] bg-vp-bg/60 p-3 text-left text-xs text-vp-muted">
+        <p className="tv-note tv-mono" style={{ userSelect: "text", WebkitUserSelect: "text" }}>
           {this.state.errore?.message || String(this.state.errore)}
-        </code>
-        <button
-          type="button"
-          className="vp-btn"
-          onClick={() => window.location.reload()}
-        >
-          Riprova
-        </button>
+        </p>
+        <p style={{ marginTop: "1rem" }}>
+          <button type="button" className="tv-btn" data-kind="primary" onClick={() => window.location.reload()}>
+            Riprova
+          </button>
+        </p>
       </div>
     );
   }

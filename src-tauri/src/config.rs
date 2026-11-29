@@ -34,6 +34,8 @@ pub struct Config {
     pub elevenlabs_api_key: String,
     pub keyterms: Vec<String>,
     pub clean_fillers: bool,
+    /// Mostra nella pill le ultime parole riconosciute mentre si parla.
+    pub live_text: bool,
     pub groq_api_key: String,
     pub whisper_model: String,
     pub language: String,
@@ -46,6 +48,7 @@ impl Default for Config {
             elevenlabs_api_key: String::new(),
             keyterms: Vec::new(),
             clean_fillers: true,
+            live_text: true,
             groq_api_key: String::new(),
             whisper_model: "whisper-large-v3-turbo".to_string(),
             language: "it".to_string(),
@@ -143,6 +146,9 @@ pub fn load(app: &AppHandle) -> Config {
     }
     if let Some(Value::Bool(value)) = store.get("cleanFillers") {
         config.clean_fillers = value;
+    }
+    if let Some(Value::Bool(value)) = store.get("liveText") {
+        config.live_text = value;
     }
 
     config.engine = resolve_engine(

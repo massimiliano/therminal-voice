@@ -11,19 +11,26 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::{failure::Failure, logger::log_debug};
+
 const BASE_URL: &str = "https://api.groq.com/openai/v1";
 
 /// Oltre questo tempo la dettatura ha gia perso il suo scopo: meglio dirlo che
 /// lasciare la pill a girare a vuoto.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Senza rete la connessione non parte: lo si scopre subito, non allo scadere
+/// del tempo massimo.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 
 
-fn client() -> Result<reqwest::Client, String> {
+fn client() -> Result<reqwest::Client, Failure> {
     reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
         .build()
-        .map_err(|error| format!("client HTTP non creato: {error}"))
+        .map_err(|error| Failure::permanent(format!("client HTTP non creato: {error}")))
 }
 
 #[derive(Deserialize)]
@@ -44,21 +51,21 @@ struct ApiErrorDetail {
 
 /// Estrae il messaggio che Groq mette nel corpo. Lo status da solo dice
 /// "400 Bad Request", che all'utente non spiega niente.
-async fn describe_error(response: reqwest::Response) -> String {
-    let status = response.status();
+async fn describe_error(response: reqwest::Response) -> Failure {
+    let status = response.status().as_u16();
     let body = response.text().await.unwrap_or_default();
 
-    if let Ok(parsed) = serde_json::from_str::<ApiErrorBody>(&body) {
-        if let Some(message) = parsed.error.and_then(|detail| detail.message) {
-            return message;
-        }
-    }
+    let detail = serde_json::from_str::<ApiErrorBody>(&body)
+        .ok()
+        .and_then(|parsed| parsed.error)
+        .and_then(|detail| detail.message);
 
-    if body.trim().is_empty() {
-        status.to_string()
-    } else {
-        format!("{status}: {body}")
-    }
+    log_debug(format!(
+        "groq: risposta {status}: {}",
+        detail.as_deref().unwrap_or("senza dettaglio")
+    ));
+
+    Failure::from_status(status, "Groq", detail)
 }
 
 pub async fn transcribe(
@@ -66,13 +73,13 @@ pub async fn transcribe(
     api_key: &str,
     model: &str,
     language: &str,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     let part = reqwest::multipart::Part::bytes(wav)
         .file_name("dettatura.wav")
         // Groq riconosce il formato dall'estensione e dal tipo dichiarato: uno
         // dei due sbagliato fa rifiutare un audio perfettamente valido.
         .mime_str("audio/wav")
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Failure::permanent(error.to_string()))?;
 
     let mut form = reqwest::multipart::Form::new()
         .part("file", part)
@@ -89,21 +96,19 @@ pub async fn transcribe(
         .multipart(form)
         .send()
         .await
-        .map_err(|error| format!("trascrizione non riuscita: {error}"))?;
+        .map_err(|error| {
+            log_debug(format!("groq: richiesta non riuscita: {error}"));
+            Failure::from_request(&error)
+        })?;
 
     if !response.status().is_success() {
         return Err(describe_error(response).await);
     }
 
-    let parsed: TranscriptionResponse = response
-        .json()
-        .await
-        .map_err(|error| format!("risposta di trascrizione illeggibile: {error}"))?;
+    let parsed: TranscriptionResponse = response.json().await.map_err(|error| {
+        log_debug(format!("groq: risposta illeggibile: {error}"));
+        Failure::transient("Trascrizione non riuscita")
+    })?;
 
     Ok(parsed.text.trim().to_string())
 }
-
-
-
-
-

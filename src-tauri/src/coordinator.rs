@@ -14,10 +14,11 @@
 //! La UI non partecipa: riceve fotogrammi di stato e li disegna.
 
 use std::{
+    future::Future,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError, Sender},
-        OnceLock,
+        Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -27,9 +28,10 @@ use tauri::AppHandle;
 
 use crate::{
     config::{self, Engine},
+    failure::Failure,
     groq, history,
     logger::log_debug,
-    overlay, scribe,
+    overlay, pending, scribe,
 };
 
 /// Due pressioni piu ravvicinate di cosi sono un rimbalzo del contatto, non due
@@ -41,12 +43,22 @@ const PRESS_DEBOUNCE: Duration = Duration::from_millis(30);
 /// differito e annullato se il tasto torna giu, cosi la dettatura non si spezza.
 const RELEASE_GRACE: Duration = Duration::from_millis(50);
 
-/// Quanto resta visibile un errore prima di tornare a riposo.
+/// Mostra un errore nella pill e dice fino a quando deve restare.
 ///
 /// Il tempo lo tiene il coordinatore, non un timer nella webview. Un timer
-/// esterno non sa cosa sta succedendo quando scade, ed e esattamente cosi che
-/// l'errore di una dettatura finiva per troncare quella dopo.
-const ERROR_DISPLAY: Duration = Duration::from_millis(2600);
+/// esterno non sa cosa sta succedendo quando scade, ed è esattamente così che
+/// l'errore di una dettatura finiva per troncare quella dopo. Quanto dura lo
+/// decide la lunghezza del messaggio: vedi `overlay::reading_time`.
+fn show_error(app: &AppHandle, message: &str, action: &str) -> Instant {
+    overlay::publish_error(app, message, action);
+    Instant::now() + overlay::reading_time(message, action)
+}
+
+/// Come sopra, per una cosa da dire che non è un errore.
+fn show_note(app: &AppHandle, message: &str, action: &str) -> Instant {
+    overlay::publish_note(app, message, action);
+    Instant::now() + overlay::reading_time(message, action)
+}
 
 /// Quanto resta visibile la conferma di riuscita.
 const DONE_DISPLAY: Duration = Duration::from_millis(900);
@@ -59,6 +71,44 @@ const PIPELINE_WATCHDOG: Duration = Duration::from_secs(45);
 
 /// Sotto questa durata il gesto e stato un tocco, non una dettatura.
 const MIN_RECORDING: Duration = Duration::from_millis(350);
+
+/// Tetto di tutti i tentativi di trascrizione messi insieme. Sta sotto il
+/// watchdog di proposito: se il tempo finisce deve accorgersene la pipeline, che
+/// sa dire "non e riuscita, l'audio e da parte", e non il watchdog, che sa solo
+/// dire "ha impiegato troppo".
+const PIPELINE_BUDGET: Duration = Duration::from_secs(42);
+
+/// Dopo un fallimento che puo passare da solo si riprova una volta, senza
+/// chiedere niente. Solo se il fallimento e stato rapido: una rete che cade si
+/// vede in un attimo, mentre dopo un tempo scaduto l'utente ha gia aspettato
+/// abbastanza e deve tornare a decidere lui.
+const RETRY_DELAY: Duration = Duration::from_millis(1200);
+const RETRY_ONLY_WITHIN: Duration = Duration::from_secs(8);
+
+/// Una dettatura annullata dopo cosi tanto parlato viene tenuta da parte.
+///
+/// Annullare vuol dire premere un tasto mentre fn e giu. A meta di una frase
+/// lunga e quasi sempre un dito finito dove non doveva, e chi ha parlato per
+/// venti secondi non deve ripeterli. Sotto questa soglia era una combinazione
+/// di tasti o un ripensamento, e non c'e niente da salvare.
+const CANCEL_KEEP: Duration = Duration::from_secs(2);
+
+/// Il testo provvisorio della dettatura in corso, per la pill.
+///
+/// Lo scrive la sessione in tempo reale e lo legge chi pubblica i fotogrammi
+/// della registrazione, che resta l'unico a parlare con la pill.
+static LIVE_TEXT: Mutex<String> = Mutex::new(String::new());
+
+fn set_live_text(text: &str) {
+    if let Ok(mut current) = LIVE_TEXT.lock() {
+        current.clear();
+        current.push_str(text);
+    }
+}
+
+fn live_text() -> String {
+    LIVE_TEXT.lock().map(|text| text.clone()).unwrap_or_default()
+}
 
 static SENDER: OnceLock<Sender<Command>> = OnceLock::new();
 static LEVEL_TICKER_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -108,7 +158,11 @@ pub enum Outcome {
         /// Quanto ha aspettato l'utente fra il rilascio e il testo.
         transcription_ms: u64,
     },
-    Failed(String),
+    Failed {
+        message: String,
+        /// L'audio è rimasto da parte: ⌃⌘V lo ritrascrive.
+        recoverable: bool,
+    },
 }
 
 /// La fase, in un posto solo.
@@ -154,22 +208,33 @@ fn start_readiness_watcher(app: AppHandle) {
     thread::Builder::new()
         .name("stato-di-prontezza".into())
         .spawn(move || {
-            let mut ultimo: Option<bool> = None;
+            let mut ultimo: Option<(bool, Option<pending::State>)> = None;
 
             loop {
                 // Solo a riposo: durante una dettatura la fase la comanda il
                 // coordinatore, e sovrascriverla da qui sarebbe reintrodurre
-                // proprio il secondo scrittore che abbiamo appena tolto.
-                if !LEVEL_TICKER_RUNNING.load(Ordering::SeqCst) && PIPELINE_IDLE.load(Ordering::SeqCst)
+                // proprio il secondo scrittore che abbiamo appena tolto. A
+                // riposo vuol dire anche che la pill non sta mostrando un
+                // messaggio: quello ha il suo tempo, e non va accorciato.
+                if !LEVEL_TICKER_RUNNING.load(Ordering::SeqCst)
+                    && PIPELINE_IDLE.load(Ordering::SeqCst)
+                    && overlay::is_resting()
                 {
                     let pronta = is_ready(&app);
+                    // Anche una dettatura rimasta in sospeso cambia quello che
+                    // la pill dice a riposo, e scade da sola: quando scade la
+                    // pill deve smettere di proporla.
+                    let adesso = (pronta, pending::waiting());
 
-                    if ultimo != Some(pronta) {
-                        ultimo = Some(pronta);
-                        log_debug(format!(
-                            "stato: {}",
-                            if pronta { "pronta" } else { "non pronta" }
-                        ));
+                    if ultimo != Some(adesso) {
+                        if ultimo.map(|(prima, _)| prima) != Some(pronta) {
+                            log_debug(format!(
+                                "stato: {}",
+                                if pronta { "pronta" } else { "non pronta" }
+                            ));
+                            crate::set_tray_status(pronta);
+                        }
+                        ultimo = Some(adesso);
                         overlay::publish_idle(&app, pronta);
                     }
                 }
@@ -270,11 +335,11 @@ pub fn start(app: AppHandle) {
                             Stage::Working => {
                                 log_debug("coordinatore: pipeline scaduta, torno a riposo");
                                 GENERATION.fetch_add(1, Ordering::SeqCst);
-                                overlay::publish_error(
+                                stage_deadline = Some(show_error(
                                     &app,
-                                    "La dettatura ha impiegato troppo tempo.",
-                                );
-                                stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                                    "La dettatura ha impiegato troppo tempo",
+                                    "",
+                                ));
                                 stage = Stage::Showing;
                             }
                             Stage::Showing => {
@@ -329,9 +394,10 @@ pub fn start(app: AppHandle) {
                                         // vecchio non va piu consegnato.
                                         stage = Stage::Recording;
                                         recording_since = Some(Instant::now());
+                                        set_live_text("");
                                         live = start_live_session(&app, live.take());
                                         start_level_ticker(app.clone());
-                                        overlay::publish_recording(&app, 0);
+                                        overlay::publish_recording(&app, 0, "");
                                         log_debug("coordinatore: registrazione avviata");
                                     }
                                     Err(error) => {
@@ -339,8 +405,7 @@ pub fn start(app: AppHandle) {
                                             "coordinatore: avvio registrazione fallito: {error}"
                                         ));
                                         stage = Stage::Showing;
-                                        overlay::publish_error(&app, &error);
-                                        stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                                        stage_deadline = Some(show_error(&app, &error, ""));
                                     }
                                 }
                             }
@@ -367,15 +432,38 @@ pub fn start(app: AppHandle) {
                             Stage::Recording => {
                                 log_debug(format!("coordinatore: dettatura annullata ({reason})"));
                                 stop_level_ticker();
-                                let _ = crate::macos::audio::stop_capture();
+                                set_live_text("");
+                                let capture = crate::macos::audio::stop_capture();
                                 if let Some(session) = live.take() {
                                     session.abort();
                                 }
-                                recording_since = None;
+                                let elapsed = recording_since
+                                    .take()
+                                    .map(|start| start.elapsed())
+                                    .unwrap_or_default();
                                 GENERATION.fetch_add(1, Ordering::SeqCst);
-                                stage = Stage::Idle;
-                                stage_deadline = None;
-                                overlay::publish_idle(&app, is_ready(&app));
+
+                                match capture {
+                                    // C'era del parlato, e non poco: resta da
+                                    // parte per un minuto e mezzo, e la pill dice
+                                    // come riprenderlo.
+                                    Ok(result) if elapsed >= CANCEL_KEEP => {
+                                        log_debug(format!(
+                                            "coordinatore: annullata dopo {} ms di parlato, audio tenuto da parte",
+                                            result.duration_ms
+                                        ));
+                                        let held = pending::hold(result.wav, result.duration_ms);
+                                        pending::mark(held, pending::State::Cancelled);
+                                        stage = Stage::Showing;
+                                        stage_deadline =
+                                            Some(show_note(&app, "Annullata", "la recupera"));
+                                    }
+                                    _ => {
+                                        stage = Stage::Idle;
+                                        stage_deadline = None;
+                                        overlay::publish_idle(&app, is_ready(&app));
+                                    }
+                                }
                             }
                             Stage::Working => {
                                 // La pipeline non si puo fermare a meta, ma si puo
@@ -408,6 +496,21 @@ pub fn start(app: AppHandle) {
                             continue;
                         }
 
+                        // L'ultima dettatura e quella che l'utente ha fatto per
+                        // ultima, anche se non e mai diventata testo. Se il suo
+                        // audio e ancora da parte, ripescarla vuol dire
+                        // trascriverla adesso, non incollare quella di prima.
+                        if let Some((held, wav, duration_ms)) = pending::begin_retry() {
+                            log_debug(format!(
+                                "ripescaggio: riprovo la dettatura rimasta in sospeso, {duration_ms} ms di audio"
+                            ));
+                            stage = Stage::Working;
+                            stage_deadline = Some(Instant::now() + PIPELINE_WATCHDOG);
+                            overlay::publish_working(&app);
+                            spawn_retry(app.clone(), held, wav, duration_ms);
+                            continue;
+                        }
+
                         match history::last_text() {
                             Some(testo) => {
                                 let caratteri = testo.chars().count();
@@ -421,14 +524,16 @@ pub fn start(app: AppHandle) {
                                         stage_deadline = Some(Instant::now() + DONE_DISPLAY);
                                     }
                                     Err(errore) => {
-                                        overlay::publish_error(&app, &errore);
-                                        stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                                        stage_deadline = Some(show_error(&app, &errore, ""));
                                     }
                                 }
                             }
                             None => {
-                                overlay::publish_error(&app, "Non c'e ancora niente da riprendere.");
-                                stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                                stage_deadline = Some(show_note(
+                                    &app,
+                                    "Non c'è ancora niente da riprendere",
+                                    "",
+                                ));
                             }
                         }
 
@@ -462,12 +567,18 @@ pub fn start(app: AppHandle) {
                                     stage_deadline = Some(Instant::now() + DONE_DISPLAY);
                                 }
                             }
-                            Outcome::Failed(message) => {
-                                log_debug(format!("coordinatore: fallita: {message}"));
+                            Outcome::Failed {
+                                message,
+                                recoverable,
+                            } => {
+                                log_debug(format!(
+                                    "coordinatore: fallita: {message}{}",
+                                    if recoverable { ", audio da parte" } else { "" }
+                                ));
 
                                 if da_mostrare {
-                                    overlay::publish_error(&app, &message);
-                                    stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
+                                    let rimedio = if recoverable { "riprova" } else { "" };
+                                    stage_deadline = Some(show_error(&app, &message, rimedio));
                                 }
                             }
                         }
@@ -512,9 +623,22 @@ fn start_live_session(
 
     let mut cursor = 0usize;
 
-    Some(scribe::LiveSession::start(scribe_options(&config), move || {
-        crate::macos::audio::drain_pcm16(&mut cursor)
-    }))
+    // Un parziale vuoto arriva a ogni conferma intermedia, quando il segmento
+    // ricomincia. Mostrarlo svuoterebbe la pill per un istante a meta discorso:
+    // resta quello di prima finche non c'e qualcosa di nuovo da leggere.
+    let on_partial: Option<scribe::PartialSink> = config.live_text.then(|| {
+        Box::new(|text: &str| {
+            if !text.trim().is_empty() {
+                set_live_text(text);
+            }
+        }) as scribe::PartialSink
+    });
+
+    Some(scribe::LiveSession::start(
+        scribe_options(&config),
+        move || crate::macos::audio::drain_pcm16(&mut cursor),
+        on_partial,
+    ))
 }
 
 fn scribe_options(config: &config::Config) -> scribe::Options {
@@ -535,6 +659,7 @@ fn finish_recording(
     live: &mut Option<scribe::LiveSession>,
 ) {
     stop_level_ticker();
+    set_live_text("");
 
     let elapsed = recording_since
         .take()
@@ -571,8 +696,7 @@ fn finish_recording(
                 session.abort();
             }
             *stage = Stage::Showing;
-            *stage_deadline = Some(Instant::now() + ERROR_DISPLAY);
-            overlay::publish_error(app, &user_message(&error));
+            *stage_deadline = Some(show_error(app, &user_message(&error), ""));
         }
     }
 }
@@ -617,16 +741,47 @@ async fn transcribe(
     config: &config::Config,
     capture: crate::macos::audio::CaptureResult,
     live: Option<scribe::LiveSession>,
-) -> Result<(String, &'static str), String> {
+) -> Result<(String, &'static str), Failure> {
     let crate::macos::audio::CaptureResult { wav, pcm, .. } = capture;
 
-    if config.engine == Engine::Groq {
-        if let Some(session) = live {
+    if let Some(session) = live {
+        if config.engine != Engine::ElevenLabs {
             session.abort();
+        } else {
+            match session.finish(pcm).await {
+                Ok(result) if !result.text.trim().is_empty() => {
+                    log_debug(format!(
+                        "pipeline: tempo reale, conferma dopo {} ms, {} segmenti",
+                        result.wait_ms, result.segments
+                    ));
+                    return Ok((result.text, "scribe in tempo reale"));
+                }
+                // Il controllo sul parlato ha gia detto che una voce c'era: un
+                // testo vuoto qui merita una seconda opinione prima di dire
+                // all'utente che non ha detto niente.
+                Ok(_) => log_debug("pipeline: tempo reale senza testo, passo alla riserva"),
+                Err(error) => log_debug(format!(
+                    "pipeline: tempo reale non disponibile ({error}), passo alla riserva"
+                )),
+            }
         }
+    }
 
+    transcribe_recorded(config, wav).await
+}
+
+/// Trascrive una registrazione gia chiusa, tutta insieme.
+///
+/// E la parte delle riserve che non ha bisogno di una sessione aperta, quindi
+/// serve due volte: subito, quando il tempo reale non ha dato un testo, e piu
+/// tardi, quando si riprova una dettatura rimasta in sospeso.
+async fn transcribe_recorded(
+    config: &config::Config,
+    wav: Vec<u8>,
+) -> Result<(String, &'static str), Failure> {
+    if config.engine == Engine::Groq {
         if config.groq_api_key.trim().is_empty() {
-            return Err("Manca la chiave API di Groq.".to_string());
+            return Err(Failure::permanent("Manca la chiave API di Groq"));
         }
 
         return groq::transcribe(wav, &config.groq_api_key, &config.whisper_model, &config.language)
@@ -635,51 +790,46 @@ async fn transcribe(
     }
 
     if config.elevenlabs_api_key.trim().is_empty() {
-        return Err("Manca la chiave API di ElevenLabs.".to_string());
-    }
-
-    let options = scribe_options(config);
-
-    if let Some(session) = live {
-        match session.finish(pcm).await {
-            Ok(result) if !result.text.trim().is_empty() => {
-                log_debug(format!(
-                    "pipeline: tempo reale, conferma dopo {} ms, {} segmenti",
-                    result.wait_ms, result.segments
-                ));
-                return Ok((result.text, "scribe in tempo reale"));
-            }
-            // Il controllo sul parlato ha gia detto che una voce c'era: un testo
-            // vuoto qui merita una seconda opinione prima di dire all'utente
-            // che non ha detto niente.
-            Ok(_) => log_debug("pipeline: tempo reale senza testo, passo alla riserva"),
-            Err(error) => log_debug(format!(
-                "pipeline: tempo reale non disponibile ({error}), passo alla riserva"
-            )),
-        }
+        return Err(Failure::permanent("Manca la chiave API di ElevenLabs"));
     }
 
     // Una copia della registrazione solo se c'e un'ultima strada che potrebbe
     // servirsene.
     let reserve = (!config.groq_api_key.trim().is_empty()).then(|| wav.clone());
 
-    match scribe::transcribe_batch(wav, &options).await {
+    match scribe::transcribe_batch(wav, &scribe_options(config)).await {
         Ok(text) => Ok((text, "scribe intero")),
-        Err(error) => match reserve {
+        Err(first) => match reserve {
             Some(wav) => {
                 log_debug(format!(
-                    "pipeline: ElevenLabs non disponibile ({error}), passo a Groq"
+                    "pipeline: ElevenLabs non disponibile ({first}), passo a Groq"
                 ));
                 groq::transcribe(wav, &config.groq_api_key, &config.whisper_model, &config.language)
                     .await
                     .map(|text| (text, "groq di riserva"))
                     // Il primo errore e quello che spiega il guasto: Groq era
-                    // solo il tentativo di salvare la frase.
-                    .map_err(|_| error)
+                    // solo il tentativo di salvare la frase. Ma se uno dei due
+                    // puo passare da solo, vale la pena riprovare.
+                    .map_err(|second| Failure {
+                        message: first.message,
+                        transient: first.transient || second.transient,
+                    })
             }
-            None => Err(error),
+            None => Err(first),
         },
     }
+}
+
+/// Tiene un tentativo dentro il tempo che resta alla pipeline.
+async fn bounded<F>(started: Instant, attempt: F) -> Result<(String, &'static str), Failure>
+where
+    F: Future<Output = Result<(String, &'static str), Failure>>,
+{
+    let left = PIPELINE_BUDGET.saturating_sub(started.elapsed());
+
+    tokio::time::timeout(left, attempt)
+        .await
+        .unwrap_or_else(|_| Err(Failure::transient("Il servizio non ha risposto in tempo")))
 }
 
 /// Trascrive e inserisce. Gira fuori dal coordinatore, che deve restare libero
@@ -692,62 +842,134 @@ fn spawn_pipeline(
     let generation = GENERATION.load(Ordering::SeqCst);
 
     tauri::async_runtime::spawn(async move {
-        // Vero finche questa dettatura e ancora quella che l'utente sta aspettando.
-        let still_wanted = || GENERATION.load(Ordering::SeqCst) == generation;
-
         let config = config::load(&app);
         let duration_ms = capture.duration_ms;
         let started = Instant::now();
 
-        let (transcript, route) = match transcribe(&config, capture, live).await {
-            Ok(result) => result,
-            Err(error) => {
-                send(Command::Finished(Outcome::Failed(error)));
-                return;
+        // Prima di tentare qualunque cosa l'audio va da parte. Da qui in poi
+        // puo cadere la rete, scadere il tempo o arrivare un annullamento: la
+        // registrazione resta, e si butta solo quando il testo e stato inserito.
+        let held = pending::hold(capture.wav.clone(), duration_ms);
+
+        let mut result = bounded(started, transcribe(&config, capture, live)).await;
+
+        if let Err(failure) = &result {
+            if failure.transient && started.elapsed() < RETRY_ONLY_WITHIN {
+                log_debug(format!(
+                    "pipeline: nessuna strada ha risposto ({failure}), riprovo fra poco"
+                ));
+                tokio::time::sleep(RETRY_DELAY).await;
+
+                if let Some(wav) = pending::copy(held) {
+                    result = bounded(started, transcribe_recorded(&config, wav)).await;
+                }
             }
-        };
-
-        if transcript.trim().is_empty() {
-            send(Command::Finished(Outcome::Failed(
-                "Non ho sentito niente da trascrivere.".to_string(),
-            )));
-            return;
         }
 
-        let transcription_ms = started.elapsed().as_millis() as u64;
+        deliver(generation, held, result, duration_ms, started);
+    });
+}
 
-        log_debug(format!(
-            "pipeline: trascritto in {transcription_ms} ms con {route}, {} caratteri",
-            transcript.chars().count()
-        ));
+/// Ritrascrive una dettatura rimasta in sospeso, su richiesta dell'utente.
+fn spawn_retry(app: AppHandle, held: u64, wav: Vec<u8>, duration_ms: u64) {
+    let generation = GENERATION.load(Ordering::SeqCst);
 
-        // Quello che ha detto l'utente arriva come lo ha detto.
-        //
-        // Qui passava una seconda chiamata a un modello che "sistemava" il testo.
-        // Un passaggio del genere puo solo allontanarsi da quello che e stato
-        // pronunciato: aggiungeva latenza sul percorso critico e ogni tanto
-        // riscriveva frasi che andavano gia bene. Per una dettatura la fedelta
-        // vale piu della forma, e la forma la puo sistemare chi legge.
-        let final_text = transcript;
+    tauri::async_runtime::spawn(async move {
+        let config = config::load(&app);
+        let started = Instant::now();
+        let result = bounded(started, transcribe_recorded(&config, wav)).await;
 
-        // Ultimo controllo prima di toccare gli appunti e la tastiera dell'utente.
-        // Da qui in poi l'effetto e visibile e non si torna indietro.
-        if !still_wanted() {
-            log_debug("pipeline: dettatura superata, risultato scartato senza incollare");
+        deliver(generation, held, result, duration_ms, started);
+    });
+}
+
+/// Porta l'esito a destinazione: il testo nel campo, oppure il motivo nella
+/// pill e l'audio che resta da parte.
+fn deliver(
+    generation: u64,
+    held: u64,
+    result: Result<(String, &'static str), Failure>,
+    duration_ms: u64,
+    started: Instant,
+) {
+    // Vero finche questa dettatura e ancora quella che l'utente sta aspettando.
+    let still_wanted = || GENERATION.load(Ordering::SeqCst) == generation;
+
+    let (transcript, route) = match result {
+        Ok(result) => result,
+        Err(failure) => {
+            pending::mark(held, pending::State::Failed);
+            log_debug(format!(
+                "pipeline: nessun testo ({failure}), audio tenuto da parte"
+            ));
+            send(Command::Finished(Outcome::Failed {
+                message: failure.message,
+                recoverable: true,
+            }));
             return;
         }
+    };
 
-        match crate::macos::paste::paste_at_cursor(&final_text) {
-            Ok(()) => send(Command::Finished(Outcome::Inserted {
+    if transcript.trim().is_empty() {
+        // Il servizio ha ascoltato e non ha trovato parole: riprovare darebbe
+        // la stessa risposta, quindi non c'e niente da tenere.
+        pending::clear(held);
+        send(Command::Finished(Outcome::Failed {
+            message: "Non ho sentito niente da trascrivere".to_string(),
+            recoverable: false,
+        }));
+        return;
+    }
+
+    let transcription_ms = started.elapsed().as_millis() as u64;
+
+    log_debug(format!(
+        "pipeline: trascritto in {transcription_ms} ms con {route}, {} caratteri",
+        transcript.chars().count()
+    ));
+
+    // Quello che ha detto l'utente arriva come lo ha detto.
+    //
+    // Qui passava una seconda chiamata a un modello che "sistemava" il testo.
+    // Un passaggio del genere puo solo allontanarsi da quello che e stato
+    // pronunciato: aggiungeva latenza sul percorso critico e ogni tanto
+    // riscriveva frasi che andavano gia bene. Per una dettatura la fedelta
+    // vale piu della forma, e la forma la puo sistemare chi legge.
+    let final_text = transcript;
+
+    // Ultimo controllo prima di toccare gli appunti e la tastiera dell'utente.
+    // Da qui in poi l'effetto e visibile e non si torna indietro.
+    if !still_wanted() {
+        // Annullata mentre si elaborava. Il testo non va incollato in un campo
+        // che nel frattempo e cambiato, ma l'audio resta ancora un po': se
+        // l'annullamento era un tasto premuto per sbaglio, si riprende.
+        pending::mark(held, pending::State::Cancelled);
+        log_debug("pipeline: dettatura superata, risultato scartato senza incollare");
+        return;
+    }
+
+    match crate::macos::paste::paste_at_cursor(&final_text) {
+        Ok(()) => {
+            pending::clear(held);
+            send(Command::Finished(Outcome::Inserted {
                 text: final_text,
                 duration_ms,
                 transcription_ms,
-            })),
-            Err(error) => send(Command::Finished(Outcome::Failed(format!(
-                "{error} Il testo e rimasto negli appunti."
-            )))),
+            }))
         }
-    });
+        // L'unico modo in cui l'incolla fallisce è non riuscire a scrivere
+        // negli appunti: il testo quindi non sta da nessuna parte. Prima qui
+        // l'audio veniva buttato lo stesso e il messaggio diceva che il testo
+        // era rimasto negli appunti, che era falso. Ora l'audio resta, e ⌃⌘V
+        // riprova tutto.
+        Err(error) => {
+            pending::mark(held, pending::State::Failed);
+            send(Command::Finished(Outcome::Failed {
+                message: error,
+                recoverable: true,
+            }))
+        }
+    }
 }
 
 /// Manda il livello del microfono alla pill mentre si parla.
@@ -765,7 +987,12 @@ fn start_level_ticker(app: AppHandle) {
             let started = Instant::now();
 
             while LEVEL_TICKER_RUNNING.load(Ordering::SeqCst) {
-                overlay::publish_recording(&app, started.elapsed().as_millis() as u64);
+                crate::macos::audio::keep_up();
+                overlay::publish_recording(
+                    &app,
+                    started.elapsed().as_millis() as u64,
+                    &live_text(),
+                );
                 thread::sleep(Duration::from_millis(33));
             }
         })

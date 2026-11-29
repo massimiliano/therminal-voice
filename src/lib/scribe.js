@@ -11,3 +11,10 @@ export async function testScribeConnection(apiKey) {
     throw new Error(typeof error === "string" ? error : error?.message || "");
   }
 }
+
+// I nomi propri piu frequenti nella cronologia, esclusi quelli gia in lista. Li
+// cerca il lato nativo, che e dove sta la cronologia: i testi non escono dal
+// computer.
+export async function suggestKeyterms(existing) {
+  return invoke("suggest_keyterms", { existing });
+}

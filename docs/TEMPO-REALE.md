@@ -5,6 +5,9 @@ mentre si parla, e al rilascio del tasto il testo arriva in circa due decimi di
 secondo. Questo documento dice perché, con quali misure, e cosa resta da
 dimostrare. Le misure sono del 28 novembre 2026.
 
+Quello che è venuto dopo, cioè le dettature che non si perdono più, il filtro
+sull'audio e il testo nella pill, sta in `AFFIDABILITA.md`.
+
 ## Da dove si partiva
 
 Fino alla 0.1.13 il motore era uno solo, Groq Whisper (`whisper-large-v3-turbo`).

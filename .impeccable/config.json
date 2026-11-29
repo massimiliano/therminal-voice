@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "pill.html"
+        ],
+        "createdAt": "2026-11-29T12:55:43.292Z",
+        "reason": "Scelta di disegno del 29/11/2026, non confermata da chi usa l'app: la capsula della pill ha altezza fissa e centra il contenuto con align-items, senza padding verticale; a capsula aperta il testo ha 7 px sopra e sotto, misurati in anteprima."
+      }
+    ]
+  }
+}

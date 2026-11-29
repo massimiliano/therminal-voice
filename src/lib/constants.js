@@ -1,7 +1,3 @@
-import { IS_MAC } from "./platform";
-
-export const DEFAULT_SHORTCUT = IS_MAC ? "Fn" : "Ctrl+Shift+R";
-
 // Chi trascrive. ElevenLabs Scribe lavora in tempo reale, mentre si parla; Groq
 // Whisper riceve tutto al rilascio ed era l'unico motore fino alla 0.1.13.
 export const ENGINES = [
@@ -30,9 +26,6 @@ export const WHISPER_MODELS = [
   { id: "whisper-large-v3" },
 ];
 
-// I modelli di riscrittura sono tutti a reasoning: senza un tetto esplicito al ragionamento
-// bruciano centinaia di token per correggere due virgole, e qwen restituisce il proprio
-// monologo interno al posto del testo. reasoningEffort tiene la riscrittura sotto il mezzo secondo.
 
 
 export const TRANSCRIPTION_LANGUAGES = [
@@ -50,17 +43,6 @@ export const UI_LANGUAGES = [
   { code: "en" },
 ];
 
-export const DEFAULT_SETTINGS_SECTIONS = {
-  live: true,
-  api: true,
-  interface: true,
-  audio: true,
-  shortcut: true,
-  analytics: false,
-  history: false,
-  metrics: false,
-};
-
 export const DEFAULTS = {
   // Vuoto significa "mai scelto": decide resolveEngine dalle chiavi presenti.
   engine: "",
@@ -69,14 +51,10 @@ export const DEFAULTS = {
   keyterms: "",
   // Toglie "ehm" e simili. Non riscrive: le parole dette restano quelle.
   cleanFillers: true,
+  // Mostra nella pill le ultime parole riconosciute mentre si parla.
+  liveText: true,
   apiKey: "",
   whisperModel: "whisper-large-v3-turbo",
   language: "it",
   uiLanguage: "it",
-  audioInputDeviceId: "",
-  // Su Mac il gesto e fn tenuto premuto, intercettato dall'event tap.
-  // Altrove fn non e disponibile e si resta sulla combinazione classica.
-  startShortcut: DEFAULT_SHORTCUT,
-  stopShortcut: DEFAULT_SHORTCUT,
-  settingsSections: DEFAULT_SETTINGS_SECTIONS,
 };

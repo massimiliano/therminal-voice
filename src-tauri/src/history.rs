@@ -222,6 +222,26 @@ pub fn list_history_entries() -> Result<Vec<HistoryEntry>, String> {
         .map_err(|error| error.to_string())
 }
 
+/// I testi piu recenti, per cercarci i nomi che l'utente usa davvero.
+///
+/// Tutto resta sul computer: i testi vengono letti, contati e dimenticati.
+pub fn recent_texts(limit: usize) -> Vec<String> {
+    let Ok(connection) = open_connection() else {
+        return Vec::new();
+    };
+
+    let Ok(mut statement) = connection
+        .prepare("SELECT text FROM history_entries ORDER BY created_at DESC LIMIT ?1")
+    else {
+        return Vec::new();
+    };
+
+    statement
+        .query_map(params![limit as i64], |row| row.get::<_, String>(0))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
 /// L'ultima dettatura riuscita, se esiste.
 ///
 /// Serve al ripescaggio: capita di dettare con il cursore nel posto sbagliato, e

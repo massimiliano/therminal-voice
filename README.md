@@ -31,31 +31,64 @@ Someone upgrading with only a Groq key stays on Groq until they add an ElevenLab
 
 `docs/TEMPO-REALE.md` has the measurements behind these choices, the three undocumented behaviours of the realtime service that shaped the code, and what has not been verified yet.
 
+## A dictation is never thrown away
+
+The recording is kept until its text has actually been inserted. If the network drops, the app retries once on its own; if that fails too, the pill says why and `Ctrl+Cmd+V` transcribes the same recording again whenever you want, for the next thirty minutes. A dictation cancelled by an accidental key press after a couple of seconds of speech can be recovered the same way, for ninety seconds.
+
+Two more things came out of four months of usage logs. Brushing `Shift` or `Cmd` in the middle of a sentence used to cancel the dictation and lose everything said so far; now a modifier on its own is ignored once you are dictating, and only cancels when it arrives together with `fn`, as a real key combination does. And a faint sound in the room, too quiet to be someone dictating, is no longer sent to the model, which would answer with an invented sentence.
+
+`docs/AFFIDABILITA.md` has the numbers.
+
 ## Features
 
 - Hold `fn` to dictate, release to insert the text
-- A floating pill that stays out of the way, shows the live waveform, and says whether the app is ready
-- Drag the pill anywhere on screen; it remembers where you left it
-- `Ctrl+Cmd+V` re-pastes the last dictation wherever the cursor is now, for when the text landed in the wrong place
+- A floating pill that stays out of the way, shows your voice while you speak, and says whether the app is ready
+- Drag the pill anywhere on screen; it remembers where you left it, stays fully on screen, and never takes a click meant for what is underneath
+- `Ctrl+Cmd+V` brings back the last dictation wherever the cursor is now: it pastes the text again if it landed in the wrong place, or transcribes the recording again if it never became text
 - Realtime transcription with ElevenLabs Scribe v3 Live, with Groq Whisper as an alternative engine and as a last-resort fallback
-- Key terms for names and jargon the model should recognise, and optional removal of filler sounds
+- Key terms for names and jargon the model should recognise, with suggestions drawn from your own history, and optional removal of filler sounds
+- The last words recognised shown in the pill while you speak
+- The recording is kept until the text is inserted: automatic retry, and `Ctrl+Cmd+V` to transcribe it again after a failure or an accidental cancel
+- Audio low-pass filtered before downsampling to 16 kHz, so nothing above the speech band folds back into it
 - API key setup and connection test for both engines
 - Transcription language selection
-- Local transcription history with search, favorites, copy, and delete
-- Usage stats and visual analytics
-- Italian and English interface
-- Menu bar icon, no Dock clutter, single-instance behavior
+- Local transcription history grouped by day, with search, favorites, copy, and delete
+- Usage totals and an eight-week table
+- Italian and English interface, light and dark appearance following the system
+- Menu bar icon whose menu says whether the app is ready, no Dock clutter, single-instance behavior
 
 ## Usage
 
-1. Open the settings window from the menu bar icon.
-2. Add your ElevenLabs API key (or a Groq one) and test the connection.
-3. Grant the three macOS permissions the app asks for (see below).
+1. Open the window from the menu bar icon ("Cronologia e impostazioni…").
+2. Under **Motore**, add your ElevenLabs API key (or a Groq one) and test the connection.
+3. Under **Generale**, grant the three macOS permissions (see below).
 4. Hold `fn`, speak, release. The text lands where your cursor is.
 
-The pill sits at the bottom of the screen. A dim white dot means ready, an amber dot breathing slowly means something is missing, amber means it is listening.
+While something is missing, a band at the top of the window says what, what it prevents, and takes you to the place where it is fixed. It is the only thing in the window that uses pink.
+
+The pill sits at the bottom of the screen until you drag it somewhere else. At rest it is a small capsule with a row of seven dots. When you speak the dots become your voice, and the time and the last words recognised unroll beside it: to the right, or to the left when the pill sits near the right edge of the screen. The part with the dots never moves.
+
+A pink dot means something needs you. Breathing slowly, the app cannot dictate: click the pill and the window opens on what is missing. Steady, next to `⌃⌘V`, a dictation did not become text and its recording is still there: click the pill or press `Ctrl+Cmd+V` to transcribe it again. When nothing is asking for attention, a double click opens the window.
+
+`docs/PILL.md` explains what was wrong with the previous pill and what was measured.
 
 If the text lands somewhere you did not intend, press `Ctrl+Cmd+V` to paste it again at the current cursor, or pick "Incolla l'ultima dettatura" from the menu bar icon. The clipboard is deliberately restored to whatever you had before, so the dictation is not sitting there waiting for a plain `Cmd+V`.
+
+## The window
+
+The window is the printed copy of what you said, not a control centre. It has five views:
+
+| View | What it is for |
+| --- | --- |
+| **Cronologia** | every dictation, by day, with its time, length and word count; search with `Cmd+F`, favorites, copy, delete |
+| **Parole** | the names and terms the model should recognise, with suggestions taken from your own history, and the removal of filler sounds |
+| **Motore** | which engine transcribes, the API keys with a connection test, the language |
+| **Generale** | the three permissions with their state, the gesture, the microphone in use, the live text in the pill, start at login, interface language |
+| **Statistiche** | totals and the last eight weeks |
+
+Every control in it does something. Controls that the macOS side never honoured (recording a custom shortcut, alternative gestures, choosing a microphone) were removed rather than left as decoration: the app listens to `fn` and to the system's default microphone, and says so.
+
+`PRODUCT.md` describes who the app is for and what it must never do; `DESIGN.md` is the design system of the window (colours, type, the named rules). Both are in Italian.
 
 ## macOS permissions
 
@@ -118,6 +151,8 @@ cd tools && python3 prove.py
 ```
 
 See `tools/README.md` for setup and for the scenarios it covers.
+
+`tools/leggi` reads what the installed window and the menu bar menu actually show, through the macOS accessibility API. It answers "does the installed app show the interface I saw in the dev browser?" without taking a screenshot, which on a Mac in use would raise a system prompt.
 
 The realtime client can also be exercised on its own, with a WAV file in place of the microphone, which needs no speakers and no system permissions:
 

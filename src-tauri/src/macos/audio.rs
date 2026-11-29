@@ -15,10 +15,13 @@ use std::sync::{
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
 
-use crate::logger::log_debug;
+use crate::{
+    logger::log_debug,
+    resample::{Resampler, TARGET_RATE},
+};
 
-/// Frequenza di lavoro di Whisper.
-const TARGET_SAMPLE_RATE: u32 = 16_000;
+/// Frequenza di lavoro dei modelli di trascrizione.
+const TARGET_SAMPLE_RATE: u32 = TARGET_RATE;
 /// Oltre questa durata la registrazione si ferma da sola: un gesto rimasto premuto
 /// per un incidente non deve riempire la memoria.
 const MAX_RECORDING_SECONDS: usize = 300;
@@ -33,9 +36,20 @@ pub const DEAD_INPUT_ERROR: &str = "DEAD_INPUT";
 pub const NO_RECORDING_ERROR: &str = "NO_RECORDING";
 
 struct Recorder {
+    /// Quello che consegna il microfono, alla sua frequenza e con i suoi canali.
     samples: Vec<f32>,
-    source_sample_rate: u32,
-    source_channels: u16,
+    resampler: Resampler,
+    /// La parte gia portata a 16 kHz in mono. Cresce mentre si registra, cosi
+    /// al rilascio resta da calcolare solo l'ultimo istante: su una dettatura da
+    /// mezzo minuto, fare tutto alla fine aggiungerebbe quasi un decimo di
+    /// secondo all'attesa.
+    resampled: Vec<f32>,
+}
+
+impl Recorder {
+    fn keep_up(&mut self) {
+        self.resampler.advance(&self.samples, &mut self.resampled);
+    }
 }
 
 static RECORDER: OnceLock<Mutex<Option<Recorder>>> = OnceLock::new();
@@ -145,8 +159,8 @@ pub fn start_capture() -> Result<(), String> {
             if let Ok(mut slot) = recorder_slot().lock() {
                 *slot = Some(Recorder {
                     samples: Vec::with_capacity(source_sample_rate as usize * 8),
-                    source_sample_rate,
-                    source_channels,
+                    resampler: Resampler::new(source_sample_rate, source_channels),
+                    resampled: Vec::with_capacity(TARGET_SAMPLE_RATE as usize * 8),
                 });
             }
 
@@ -212,42 +226,6 @@ pub fn start_capture() -> Result<(), String> {
     }
 }
 
-/// Da piu canali a mono: la media dei canali conserva la voce meglio dello scarto
-/// di tutti i canali tranne il primo, quando il microfono e in stereo.
-fn downmix_to_mono(samples: &[f32], channels: u16) -> Vec<f32> {
-    if channels <= 1 {
-        return samples.to_vec();
-    }
-
-    let channels = channels as usize;
-    samples
-        .chunks(channels)
-        .map(|frame| frame.iter().sum::<f32>() / frame.len() as f32)
-        .collect()
-}
-
-/// Ricampionamento lineare verso 16 kHz. Per il parlato e sufficiente: la banda utile
-/// sta sotto gli 8 kHz e Whisper riceve comunque cio che si aspetta.
-fn resample_to_target(samples: &[f32], source_rate: u32) -> Vec<f32> {
-    if source_rate == TARGET_SAMPLE_RATE || samples.is_empty() {
-        return samples.to_vec();
-    }
-
-    let ratio = TARGET_SAMPLE_RATE as f64 / source_rate as f64;
-    let output_len = ((samples.len() as f64) * ratio).round() as usize;
-    let mut output = Vec::with_capacity(output_len);
-
-    for index in 0..output_len {
-        let position = index as f64 / ratio;
-        let left = position.floor() as usize;
-        let right = (left + 1).min(samples.len() - 1);
-        let fraction = (position - left as f64) as f32;
-        output.push(samples[left] * (1.0 - fraction) + samples[right] * fraction);
-    }
-
-    output
-}
-
 /// Riconosce la presenza di parlato distinguendolo dal rumore di fondo.
 ///
 /// Il criterio non e "quanto e forte" ma "quanto e strutturato": il rumore di una
@@ -284,6 +262,24 @@ fn analyze_input(samples: &[f32]) -> InputVerdict {
     /// consegnando niente di utile. Molto piu basso del vecchio 0.02, perche qui
     /// serve solo a escludere il silenzio digitale, non a giudicare il volume.
     const DEAD_INPUT_PEAK: f32 = 0.004;
+
+    /// Sotto questo picco qualcosa si sente, ma non e chi sta dettando.
+    ///
+    /// Il numero viene da 3.325 dettature vere lette nel log. Il 99% ha un
+    /// picco sopra 0,018; la piu debole di quelle con un testo vero, detta
+    /// sottovoce all'una di notte, sta a 0,010. Sotto 0,008 ce ne sono nove, e
+    /// nessuna era parlato: sette sono "Grazie.", la frase che Whisper inventa
+    /// sul silenzio, finita incollata in mezzo al lavoro dell'utente. Con
+    /// Scribe la frase inventata cambia ("Che bel time. Io vado a letto.", da
+    /// una stanza con un suono lontano a 0,0042) ma il difetto e lo stesso.
+    ///
+    /// E un giudizio sul volume, e il commento qui sopra spiega perche un
+    /// giudizio cosi non basta da solo. Resta pero l'unico che distingue una
+    /// voce lontana da chi ha il microfono davanti: per struttura sono
+    /// identiche, tutte e due parlato. Sta molto sotto il volume a cui si detta
+    /// davvero, e chi viene fermato qui vede "Non ho sentito niente", che e
+    /// meglio di una frase mai detta incollata nel testo.
+    const FAINT_PEAK: f32 = 0.008;
 
     if samples.len() < FRAME * 4 {
         return InputVerdict::TooShort;
@@ -325,6 +321,10 @@ fn analyze_input(samples: &[f32]) -> InputVerdict {
         return InputVerdict::DeadInput;
     }
 
+    if peak < FAINT_PEAK {
+        return InputVerdict::NoSpeech;
+    }
+
     if dynamic_range >= MIN_DYNAMIC_RANGE && speech_frames >= MIN_SPEECH_FRAMES {
         InputVerdict::Speech
     } else {
@@ -351,65 +351,42 @@ fn to_pcm16(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
 }
 
-/// Un campione dell'uscita a 16 kHz, calcolato sul buffer grezzo del microfono.
-///
-/// E la stessa interpolazione di `resample_to_target` applicata a un indice
-/// solo, e deve restare tale: la dettatura in tempo reale spedisce i campioni
-/// man mano con questa, poi al rilascio spedisce la coda presa dalla
-/// registrazione intera, ricampionata con l'altra. Se le due non coincidessero
-/// campione per campione, nel punto di giunzione ci sarebbe un salto.
-fn resampled_at(raw: &[f32], channels: usize, source_rate: u32, index: usize) -> Option<f32> {
-    let frames = raw.len() / channels;
-    let mono = |frame: usize| -> f32 {
-        let start = frame * channels;
-        raw[start..start + channels].iter().sum::<f32>() / channels as f32
-    };
-
-    if source_rate == TARGET_SAMPLE_RATE {
-        return (index < frames).then(|| mono(index));
-    }
-
-    let ratio = TARGET_SAMPLE_RATE as f64 / source_rate as f64;
-    let position = index as f64 / ratio;
-    let left = position.floor() as usize;
-
-    // Serve anche il campione a destra: finche non e arrivato, questo punto
-    // dell'uscita non e ancora calcolabile e lo si lascia al giro dopo.
-    if left + 1 >= frames {
-        return None;
-    }
-
-    let fraction = (position - left as f64) as f32;
-    Some(mono(left) * (1.0 - fraction) + mono(left + 1) * fraction)
-}
-
 /// Quello che il microfono ha registrato dall'ultima lettura, gia a 16 kHz.
 ///
 /// `cursor` e il numero di campioni gia consegnati e lo aggiorna chi chiama.
 /// Senza registrazione in corso restituisce niente: la coda la porta il
-/// risultato di `stop_capture`.
+/// risultato di `stop_capture`, che esce dallo stesso ricampionatore e quindi
+/// si attacca a questi campioni senza un salto.
 pub fn drain_pcm16(cursor: &mut usize) -> Vec<i16> {
-    let Ok(slot) = recorder_slot().lock() else {
+    let Ok(mut slot) = recorder_slot().lock() else {
         return Vec::new();
     };
-    let Some(recorder) = slot.as_ref() else {
+    let Some(recorder) = slot.as_mut() else {
         return Vec::new();
     };
 
-    let channels = recorder.source_channels.max(1) as usize;
-    let mut output = Vec::new();
+    recorder.keep_up();
 
-    while let Some(sample) = resampled_at(
-        &recorder.samples,
-        channels,
-        recorder.source_sample_rate,
-        *cursor,
-    ) {
-        output.push(to_pcm16(sample));
-        *cursor += 1;
-    }
+    let start = (*cursor).min(recorder.resampled.len());
+    let output: Vec<i16> = recorder.resampled[start..]
+        .iter()
+        .map(|sample| to_pcm16(*sample))
+        .collect();
+    *cursor = recorder.resampled.len();
 
     output
+}
+
+/// Porta avanti il ricampionamento anche quando nessuno sta leggendo.
+///
+/// Con il motore in tempo reale lo fa gia chi spedisce l'audio. Con gli altri
+/// non lo farebbe nessuno fino al rilascio, e il conto arriverebbe tutto li.
+pub fn keep_up() {
+    if let Ok(mut slot) = recorder_slot().lock() {
+        if let Some(recorder) = slot.as_mut() {
+            recorder.keep_up();
+        }
+    }
 }
 
 fn encode_wav(samples: &[i16]) -> Result<Vec<u8>, String> {
@@ -446,14 +423,16 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
         }
     }
 
-    let recorder = recorder_slot()
+    let mut recorder = recorder_slot()
         .lock()
         .map_err(|_| "lock del registratore compromesso".to_string())?
         .take()
         .ok_or_else(|| NO_RECORDING_ERROR.to_string())?;
 
-    let mono = downmix_to_mono(&recorder.samples, recorder.source_channels);
-    let resampled = resample_to_target(&mono, recorder.source_sample_rate);
+    recorder
+        .resampler
+        .finish(&recorder.samples, &mut recorder.resampled);
+    let resampled = recorder.resampled;
     let duration_ms = (resampled.len() as u64 * 1000) / TARGET_SAMPLE_RATE as u64;
 
     // Whisper non restituisce una stringa vuota quando non c'e parlato: inventa.
@@ -490,6 +469,18 @@ pub fn stop_capture() -> Result<CaptureResult, String> {
 }
 
 
+
+/// Il nome del microfono che il sistema consegna adesso.
+///
+/// La finestra mostrava un elenco di microfoni fra cui scegliere, ma la scelta
+/// non arrivava mai qui: si registra sempre da quello predefinito del sistema.
+/// Meglio dire qual e che offrire una scelta finta.
+#[tauri::command]
+pub fn current_microphone() -> Option<String> {
+    cpal::default_host()
+        .default_input_device()
+        .and_then(|device| device.name().ok())
+}
 
 /// Livello corrente per la forma d'onda, gia normalizzato fra 0 e 1.
 #[tauri::command]
@@ -552,13 +543,45 @@ mod tests {
         assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::NoSpeech);
     }
 
-    /// Voce debole misurata sul posto: fondo 0.0013, picco 0.0067, dinamica 5.2x.
-    /// Con la prima soglia a 6x veniva rifiutata per un soffio, ed era parlato vero.
+    /// Una voce con poco stacco dal fondo: dinamica 5,2x, misurata sul posto.
+    /// Con la prima soglia a 6x veniva rifiutata per un soffio, ed era parlato
+    /// vero. I livelli sono quelli di allora raddoppiati, perche a quel volume
+    /// oggi la fermerebbe la soglia dei suoni lontani: qui si prova lo stacco.
     #[test]
-    fn una_voce_debole_resta_parlato() {
-        let mut livelli = vec![0.0013; 40];
-        livelli.extend(std::iter::repeat(0.0067).take(35));
-        livelli.extend(std::iter::repeat(0.0013).take(15));
+    fn una_voce_con_poco_stacco_resta_parlato() {
+        let mut livelli = vec![0.0026; 40];
+        livelli.extend(std::iter::repeat(0.0134).take(35));
+        livelli.extend(std::iter::repeat(0.0026).take(15));
+
+        assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::Speech);
+    }
+
+    /// I due casi veri da cui viene la soglia: un colpo sul tasto che Whisper
+    /// ha trascritto "Grazie." (picco 0,0062) e una voce lontana che Scribe ha
+    /// trascritto con una frase intera (picco 0,0042). Hanno la struttura del
+    /// parlato, stacco compreso, ma nessuno stava dettando.
+    #[test]
+    fn un_suono_lontano_non_e_una_dettatura() {
+        for (fondo, picco) in [(0.0013, 0.0062), (0.0003, 0.0042), (0.0001, 0.0067)] {
+            let mut livelli = vec![fondo; 60];
+            livelli.extend(std::iter::repeat(picco).take(55));
+            livelli.extend(std::iter::repeat(fondo).take(15));
+
+            assert_eq!(
+                analyze_input(&segnale(&livelli, 1)),
+                InputVerdict::NoSpeech,
+                "fondo {fondo}, picco {picco}"
+            );
+        }
+    }
+
+    /// La dettatura vera piu debole trovata nel log: sottovoce, di notte,
+    /// picco 0,0101 su un fondo di 0,0012. Deve continuare a passare.
+    #[test]
+    fn la_voce_piu_bassa_mai_dettata_passa_ancora() {
+        let mut livelli = vec![0.0012; 40];
+        livelli.extend(std::iter::repeat(0.0101).take(60));
+        livelli.extend(std::iter::repeat(0.0012).take(20));
 
         assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::Speech);
     }
@@ -572,41 +595,15 @@ mod tests {
         assert_eq!(analyze_input(&segnale(&livelli, 1)), InputVerdict::DeadInput);
     }
 
-    /// La garanzia su cui si regge la giunzione fra streaming e coda: leggere a
-    /// pezzi mentre il buffer cresce da gli stessi campioni che ricampionare
-    /// tutto alla fine. Provata sulle frequenze dei microfoni veri, stereo
-    /// compreso, con pezzi di misura irregolare come quelli di cpal.
+    /// Il nome che la finestra mostra come "microfono in uso".
+    ///
+    ///   cargo test --lib audio::tests::il_microfono -- --ignored --nocapture
     #[test]
-    fn la_lettura_a_pezzi_coincide_con_quella_intera() {
-        for (rate, channels) in [(48_000u32, 1usize), (44_100, 1), (44_100, 2), (16_000, 1), (96_000, 2)] {
-            let frames = rate as usize * 2 + 137;
-            let raw: Vec<f32> = (0..frames * channels)
-                .map(|i| ((i as f32 * 0.013).sin() * 0.6) + ((i % 7) as f32 * 0.01))
-                .collect();
-
-            let intero: Vec<i16> = resample_to_target(&downmix_to_mono(&raw, channels as u16), rate)
-                .iter()
-                .map(|sample| to_pcm16(*sample))
-                .collect();
-
-            let mut a_pezzi: Vec<i16> = Vec::new();
-            let mut arrivati = 0usize;
-            let mut cursor = 0usize;
-
-            while arrivati < raw.len() {
-                arrivati = (arrivati + 941 * channels).min(raw.len());
-                while let Some(sample) = resampled_at(&raw[..arrivati], channels, rate, cursor) {
-                    a_pezzi.push(to_pcm16(sample));
-                    cursor += 1;
-                }
-            }
-
-            // Quello che lo streaming ha spedito e un prefisso esatto della
-            // registrazione intera, e la coda che resta e corta.
-            assert!(a_pezzi.len() <= intero.len(), "{rate} Hz, {channels} canali");
-            assert_eq!(a_pezzi[..], intero[..a_pezzi.len()], "{rate} Hz, {channels} canali");
-            assert!(intero.len() - a_pezzi.len() <= 2, "{rate} Hz, {channels} canali");
-        }
+    #[ignore = "dipende dal computer su cui gira"]
+    fn il_microfono_in_uso_ha_un_nome() {
+        let nome = current_microphone();
+        println!("MICROFONO  {nome:?}");
+        assert!(nome.is_some_and(|nome| !nome.trim().is_empty()));
     }
 
     #[test]

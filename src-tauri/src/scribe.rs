@@ -38,6 +38,8 @@ use tokio_tungstenite::{
     Connector,
 };
 
+use crate::{failure::Failure, logger::log_debug};
+
 const BATCH_URL: &str = "https://api.elevenlabs.io/v1/speech-to-text";
 const LIVE_URL: &str = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 
@@ -65,7 +67,13 @@ const FINAL_TIMEOUT: Duration = Duration::from_millis(2500);
 /// Il tetto visto da chi chiama, che comprende anche una connessione ancora in
 /// corso al momento del rilascio.
 pub const FINISH_TIMEOUT: Duration = Duration::from_secs(3);
-const BATCH_TIMEOUT: Duration = Duration::from_secs(40);
+/// Tetto della trascrizione intera. Quaranta secondi di audio ne chiedono due e
+/// mezzo, cinque minuti una decina: oltre questo c'e una rete troppo lenta per
+/// caricare il file, e conviene dirlo che lasciare la pill a girare.
+const BATCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// Senza rete la connessione non parte: lo si scopre subito, non allo scadere
+/// del tetto.
+const BATCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Sotto questa durata un segmento resta intero: piu di meta delle dettature
 /// finisce prima, e non deve pagare il rischio di una conferma intermedia che
@@ -106,6 +114,9 @@ pub struct LiveText {
     pub segments: usize,
 }
 
+/// Dove mandare il testo provvisorio mentre si parla.
+pub type PartialSink = Box<dyn Fn(&str) + Send + 'static>;
+
 enum Control {
     /// Il tasto e stato rilasciato. Porta tutta la registrazione a 16 kHz: la
     /// sessione ne spedisce la coda che non ha ancora mandato.
@@ -125,7 +136,11 @@ impl LiveSession {
     /// `source` viene chiamata a intervalli regolari e restituisce i campioni
     /// nuovi dall'ultima chiamata. Non conosce il microfono: cosi lo stesso
     /// codice si prova con un file, senza altoparlanti e senza permessi.
-    pub fn start<F>(options: Options, source: F) -> Self
+    ///
+    /// `on_partial` riceve il testo provvisorio del segmento in corso ogni volta
+    /// che il servizio lo aggiorna. Serve solo a farlo vedere: il testo che
+    /// conta e quello confermato, che arriva da `finish`.
+    pub fn start<F>(options: Options, source: F, on_partial: Option<PartialSink>) -> Self
     where
         F: FnMut() -> Vec<i16> + Send + 'static,
     {
@@ -133,7 +148,7 @@ impl LiveSession {
         let (result_tx, result_rx) = oneshot::channel();
 
         tauri::async_runtime::spawn(async move {
-            let outcome = run(options, source, control_rx).await;
+            let outcome = run(options, source, on_partial, control_rx).await;
             let _ = result_tx.send(outcome);
         });
 
@@ -151,7 +166,7 @@ impl LiveSession {
 
         match tokio::time::timeout(FINISH_TIMEOUT, self.result).await {
             Ok(Ok(outcome)) => outcome,
-            Ok(Err(_)) => Err("la sessione in tempo reale si e chiusa senza risultato".into()),
+            Ok(Err(_)) => Err("la sessione in tempo reale si è chiusa senza risultato".into()),
             Err(_) => Err("nessuna conferma dal servizio entro il tempo previsto".into()),
         }
     }
@@ -504,6 +519,7 @@ async fn send_audio(socket: &mut Socket, pcm: &[i16], commit: bool) -> Result<()
 async fn run<F>(
     options: Options,
     mut source: F,
+    on_partial: Option<PartialSink>,
     mut control: mpsc::UnboundedReceiver<Control>,
 ) -> Result<LiveText, String>
 where
@@ -579,6 +595,10 @@ where
                                 {
                                     sentence_closed = true;
                                 }
+
+                                if let Some(sink) = &on_partial {
+                                    sink(&message.text);
+                                }
                             }
                             "committed_transcript" | "committed_transcript_with_timestamps" => {
                                 segments.push(message.text);
@@ -624,7 +644,7 @@ where
     while segments.len() < commits_sent {
         let incoming = tokio::time::timeout_at(deadline, socket.next())
             .await
-            .map_err(|_| "l'ultima conferma non e arrivata in tempo".to_string())?;
+            .map_err(|_| "l'ultima conferma non è arrivata in tempo".to_string())?;
 
         match incoming {
             Some(Ok(Message::Text(text))) => {
@@ -682,16 +702,16 @@ enum BatchErrorDetail {
 /// cade, o la dettatura supera il limite senza una pausa buona. Piu lenta, due
 /// secondi e mezzo per quaranta secondi di audio, ma vede tutto il discorso in
 /// un colpo solo.
-pub async fn transcribe_batch(wav: Vec<u8>, options: &Options) -> Result<String, String> {
+pub async fn transcribe_batch(wav: Vec<u8>, options: &Options) -> Result<String, Failure> {
     let key = options.api_key.trim();
     if key.is_empty() {
-        return Err("Manca la chiave API di ElevenLabs.".into());
+        return Err(Failure::permanent("Manca la chiave API di ElevenLabs."));
     }
 
     let part = reqwest::multipart::Part::bytes(wav)
         .file_name("dettatura.wav")
         .mime_str("audio/wav")
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Failure::permanent(error.to_string()))?;
 
     let mut form = reqwest::multipart::Form::new()
         .part("file", part)
@@ -715,9 +735,10 @@ pub async fn transcribe_batch(wav: Vec<u8>, options: &Options) -> Result<String,
     }
 
     let client = reqwest::Client::builder()
+        .connect_timeout(BATCH_CONNECT_TIMEOUT)
         .timeout(BATCH_TIMEOUT)
         .build()
-        .map_err(|error| format!("client HTTP non creato: {error}"))?;
+        .map_err(|error| Failure::permanent(format!("client HTTP non creato: {error}")))?;
 
     let response = client
         .post(BATCH_URL)
@@ -725,10 +746,13 @@ pub async fn transcribe_batch(wav: Vec<u8>, options: &Options) -> Result<String,
         .multipart(form)
         .send()
         .await
-        .map_err(|error| format!("trascrizione non riuscita: {error}"))?;
+        .map_err(|error| {
+            log_debug(format!("scribe intero: richiesta non riuscita: {error}"));
+            Failure::from_request(&error)
+        })?;
 
     if !response.status().is_success() {
-        let status = response.status();
+        let status = response.status().as_u16();
         let body = response.text().await.unwrap_or_default();
 
         let detail = serde_json::from_str::<BatchErrorBody>(&body)
@@ -739,16 +763,17 @@ pub async fn transcribe_batch(wav: Vec<u8>, options: &Options) -> Result<String,
                 BatchErrorDetail::Plain(message) => Some(message),
             });
 
-        return Err(match detail {
-            Some(message) => format!("ElevenLabs: {message}"),
-            None => format!("ElevenLabs ha risposto {status}"),
-        });
+        log_debug(format!(
+            "scribe intero: risposta {status}: {}",
+            detail.as_deref().unwrap_or("senza dettaglio")
+        ));
+        return Err(Failure::from_status(status, "ElevenLabs", detail));
     }
 
-    let parsed: BatchResponse = response
-        .json()
-        .await
-        .map_err(|error| format!("risposta di trascrizione illeggibile: {error}"))?;
+    let parsed: BatchResponse = response.json().await.map_err(|error| {
+        log_debug(format!("scribe intero: risposta illeggibile: {error}"));
+        Failure::transient("Trascrizione non riuscita")
+    })?;
 
     Ok(parsed.text.trim().to_string())
 }
@@ -945,12 +970,22 @@ mod tests {
         let feed = recording.clone();
         let mut cursor = 0usize;
 
-        let session = LiveSession::start(options.clone(), move || {
-            let due = ((started.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as usize).min(feed.len());
-            let chunk = feed[cursor.min(due)..due].to_vec();
-            cursor = cursor.max(due);
-            chunk
-        });
+        let partials = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = partials.clone();
+
+        let session = LiveSession::start(
+            options.clone(),
+            move || {
+                let due = ((started.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as usize)
+                    .min(feed.len());
+                let chunk = feed[cursor.min(due)..due].to_vec();
+                cursor = cursor.max(due);
+                chunk
+            },
+            Some(Box::new(move |_text: &str| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })),
+        );
 
         tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
 
@@ -963,6 +998,10 @@ mod tests {
                     live.text.chars().count()
                 );
                 println!("TESTO  {}", live.text);
+                println!(
+                    "PARZIALI  {}",
+                    partials.load(std::sync::atomic::Ordering::SeqCst)
+                );
                 assert!(!live.text.trim().is_empty());
             }
             Err(error) => {
@@ -988,7 +1027,10 @@ mod tests {
                 };
 
                 let batch_started = Instant::now();
-                let text = transcribe_batch(wav, &options).await.expect("riserva");
+                let text = transcribe_batch(wav, &options)
+                    .await
+                    .map_err(|failure| failure.message)
+                    .expect("riserva");
                 println!(
                     "RISERVA  attesa {} ms, {} caratteri",
                     batch_started.elapsed().as_millis(),

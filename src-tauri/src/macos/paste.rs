@@ -248,6 +248,50 @@ fn post_paste_shortcut() -> Result<(), String> {
     Ok(())
 }
 
+/// Copia negli appunti un testo che l'utente ha chiesto di copiare.
+///
+/// E una copia vera, senza i marcatori che nascondono le dettature ai gestori
+/// di appunti: qui l'utente ha premuto "Copia", e si aspetta di ritrovare il
+/// testo come qualunque altra cosa copiata.
+///
+/// Il pulsante della cronologia chiamava gia questo comando, che pero non
+/// esisteva: premerlo non copiava niente, e non lo diceva.
+#[tauri::command]
+pub fn copy_text_to_clipboard(text: String) -> Result<(), String> {
+    let board = pasteboard();
+
+    unsafe {
+        board.clearContents();
+
+        if !board.setString_forType(&NSString::from_str(&text), NSPasteboardTypeString) {
+            return Err("Scrittura negli appunti non riuscita.".to_string());
+        }
+    }
+
+    Ok(())
+}
+
+/// L'applicazione che ricevera l'incolla, per il log.
+///
+/// In quattro mesi il testo e stato ripescato 57 volte, e 43 di queste entro
+/// quindici secondi dall'inserimento: non era arrivato dove serviva. Il log non
+/// diceva dove fosse andato, quindi non c'era modo di capire se succede sempre
+/// nelle stesse applicazioni. Ora lo dice.
+fn frontmost_app() -> String {
+    use objc2_app_kit::NSWorkspace;
+
+    let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
+        return "sconosciuta".to_string();
+    };
+
+    // L'identificativo quando c'e, perche non cambia con la lingua del
+    // sistema. Un programma senza pacchetto non ce l'ha, e resta il nome.
+    app.bundleIdentifier()
+        .or_else(|| app.localizedName())
+        .map(|name| name.to_string())
+        .unwrap_or_else(|| "sconosciuta".to_string())
+}
+
 /// Inserisce il testo nell'app attiva passando dagli appunti, e li rimette come erano.
 ///
 /// Ritorna `false` se l'incolla non e stato nemmeno tentato: in quel caso il testo
@@ -266,6 +310,7 @@ pub fn paste_at_cursor(text: &str) -> Result<(), String> {
     }
 
     thread::sleep(PRE_PASTE_DELAY);
+    log_debug(format!("incolla: verso {}", frontmost_app()));
     post_paste_shortcut()?;
 
     // Il ripristino va fatto fuori dal percorso della dettatura: attendere qui
@@ -285,4 +330,28 @@ pub fn paste_at_cursor(text: &str) -> Result<(), String> {
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Scrive negli appunti veri e li rilegge, poi rimette quello che c'era.
+    ///
+    ///   cargo test --lib paste::tests -- --ignored
+    #[test]
+    #[ignore = "tocca gli appunti di sistema"]
+    fn la_copia_arriva_negli_appunti() {
+        let board = pasteboard();
+        let prima = unsafe { board.stringForType(NSPasteboardTypeString) }.map(|s| s.to_string());
+
+        copy_text_to_clipboard("copia di prova, con accenti: è così".to_string()).unwrap();
+
+        let dopo = unsafe { board.stringForType(NSPasteboardTypeString) }.map(|s| s.to_string());
+        assert_eq!(dopo.as_deref(), Some("copia di prova, con accenti: è così"));
+
+        if let Some(testo) = prima {
+            copy_text_to_clipboard(testo).unwrap();
+        }
+    }
 }
