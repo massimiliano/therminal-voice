@@ -18,6 +18,8 @@ cd tools
 swiftc -O bersaglio.swift -o bersaglio
 swiftc -O tasti.swift     -o tasti
 swiftc -O finestre.swift  -o winck
+swiftc -O leggi.swift     -o leggi
+swiftc -O sotto.swift     -o sotto
 
 # Due frasi registrate, che il microfono sentira dagli altoparlanti.
 say -v Alice -o prova1.aiff "Questo è un test di dettatura per verificare che la trascrizione funzioni correttamente."
@@ -57,7 +59,15 @@ python3 prove.py singola pill    # solo quelli indicati
 | `rimbalzo` | il dito si allenta a meta frase, la dettatura non si spezza |
 | `lunga` | mezzo minuto di fila arriva intero, inizio e fine compresi |
 | `annulla` | fn piu un altro tasto abbandona il gesto, e il testo non arriva |
+| `modificatore` | un modificatore sfiorato a meta frase non annulla la dettatura |
+| `combinazione` | fn e un modificatore premuti insieme restano una combinazione di tasti |
+| `recupero` | una dettatura annullata per sbaglio si riprende con Ctrl+Cmd+V |
 | `pill` | presente a riposo e in dettatura, fasi corrette |
+| `schermo` | la pill sta tutta nello schermo e la sua finestra non cambia mai misura né posto |
+| `passanti` | un clic sulla tela trasparente della pill arriva a quello che c'è sotto, uno sulla testina no |
+| `doppio-clic` | un clic sulla pill a riposo non fa niente, due aprono la finestra |
+| `trascina` | la pill si sposta, resta dove la si lascia, e il nastro cambia verso secondo il posto |
+| `stato` | la pill vera dichiara cosa sta facendo, e se c'è una dettatura da recuperare |
 | `prontezza` | l'app dichiara da sola se e pronta a dettare |
 | `appunti` | il contenuto degli appunti dell'utente sopravvive |
 
@@ -77,7 +87,76 @@ analisi parlato: fondo 0.0001, soglia 0.0200, frame attivi 0
 
 `frame attivi 0` significa che il microfono ha registrato silenzio digitale.
 
-## Due volte il banco ha mentito, e come
+## Cosa lascia in giro
+
+Il banco usa l'app vera, quindi lascia tracce vere: le frasi di prova finiscono
+nella cronologia dell'app, gli appunti vengono sovrascritti dalla sentinella
+dello scenario `appunti`, e l'app viene riavviata con la finestra delle
+impostazioni aperta. Le prove della pill muovono il puntatore vero e lo
+rimettono dov'era; `trascina` sposta la pill e la riporta al suo posto, e se
+fallisce a metà lo dice, perché in quel caso va rimessa a mano. Dopo una corsa su un computer che si usa davvero conviene
+togliere le frasi di prova dalla cronologia e riavviare l'app.
+
+Lo scenario `dopo-errore` e gli altri che contano sul silenzio dipendono dalla
+stanza: una voce o un televisore in lontananza vengono registrati, e se sono
+abbastanza forti vengono anche trascritti.
+
+## Gli strumenti per la pill
+
+`tasti` muove anche il mouse: `dove`, `vai X Y`, `clic X Y`, `doppio X Y`,
+`trascina X1 Y1 X2 Y2`, in punti dello schermo con l'origine in alto a
+sinistra. Prima di cliccare lascia il puntatore fermo quasi mezzo secondo: la
+pill guarda dove sta il puntatore qualche volta al secondo, e un clic arrivato
+prima che se ne accorga passa a quello che c'è sotto, come deve.
+
+`sotto` è una finestra che si mette esattamente sotto la tela della pill e
+scrive una riga per ogni clic che riceve. È l'unico modo di sapere se un clic
+sulla tela trasparente è passato: da fuori, una finestra che ruba i clic e una
+che li lascia passare sono identiche.
+
+Dove sta la testina lo dice l'app nel log, alla nascita e dopo ogni
+spostamento (`testina a X, Y, nastro verso destra`), ed è da lì che le prove
+prendono le coordinate.
+
+## Guardare la finestra vera senza catture
+
+`leggi` elenca quello che l'app installata mostra davvero, passando
+dall'accessibilità di macOS: titoli, testi e controlli della finestra
+principale, oppure le voci del menu nella barra dei menu. Chiude la domanda che
+il browser di sviluppo lascia aperta, cioè se la finestra installata mostra la
+stessa interfaccia vista in anteprima. Una cattura dello schermo fa comparire un
+avviso di sistema a chi sta usando il Mac, questa lettura no.
+
+```bash
+./leggi                # la finestra principale, se è aperta
+./leggi 80 Motore      # preme "Motore" nella colonna, poi legge 80 righe
+./leggi --menu         # le voci del menu nella barra dei menu
+./leggi --pill         # la riga con cui la pill si descrive in questo momento
+```
+
+Non chiede permessi (se il processo non è autorizzato all'accessibilità esce) e
+non stampa mai il contenuto dei campi, che possono contenere una chiave API.
+Dice cosa c'è nella finestra, non come appare: colori, allineamenti e
+proporzioni si controllano nel browser di sviluppo.
+
+## Leggere l'uso vero
+
+`rapporto-uso.py` rilegge il log dell'app e dice cosa e successo alle
+dettature: da quale strada e arrivato il testo e in quanto tempo, quante volte
+il tempo reale ha rinunciato e perche, quante dettature sono fallite, annullate
+o recuperate, e in quali applicazioni il testo e stato ripescato subito dopo
+l'inserimento. E il modo di controllare, dopo qualche settimana, se le soglie
+scelte reggono.
+
+```bash
+python3 rapporto-uso.py        # ultimi 7 giorni
+python3 rapporto-uso.py 30     # ultimi 30
+python3 rapporto-uso.py tutto
+```
+
+Non stampa mai il testo delle dettature.
+
+## Le volte che il banco ha mentito, e come
 
 La prima: `tasti` spediva l'evento del tasto e terminava subito. Ogni tanto il
 processo finiva prima che l'evento fosse consegnato, e l'evento spariva. Da
@@ -93,6 +172,13 @@ un rilascio vero, a ragione, e la frase arrivava spezzata. La prova passava lo
 stesso perche le bastavano quindici caratteri. Ora il rimbalzo e un comando
 solo, `tasti fnbounce`, con i due eventi a 25 millisecondi, e la prova pretende
 la frase intera.
+
+C'è stata anche una terza volta, presa prima che facesse danni. Lo scenario
+`pill` riconosceva la pill dal nome della finestra, "Therminal Voice". Con la
+0.4.0 la finestra principale ha preso lo stesso nome, e siccome il banco avvia
+l'app con quella finestra aperta, la prova sarebbe passata anche senza nessuna
+pill a schermo. Ora la pill si riconosce dal livello della finestra: è un
+pannello flottante sopra le finestre normali.
 
 Vale come regola per il resto: una soglia larga su "e arrivato del testo" fa
 passare anche il testo sbagliato.
