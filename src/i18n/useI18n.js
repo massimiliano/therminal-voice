@@ -15,11 +15,17 @@ export function translate(language, key, variables) {
   const fallback = translations.it;
   const raw = resolvePath(dictionary, key) ?? resolvePath(fallback, key) ?? key;
 
-  if (typeof raw !== "string") {
+  // Una voce con due forme: "1 parola", "96 parole". La scelta la fa `count`.
+  const chosen =
+    raw && typeof raw === "object" && typeof variables?.count === "number"
+      ? raw[variables.count === 1 ? "one" : "other"]
+      : raw;
+
+  if (typeof chosen !== "string") {
     return key;
   }
 
-  return interpolate(raw, variables);
+  return interpolate(chosen, variables);
 }
 
 export function useI18n() {

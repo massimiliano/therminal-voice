@@ -5,7 +5,6 @@ const DEFAULT_STATS = {
   sessions: 0,
   totalRecordingMs: 0,
   totalWords: 0,
-  totalRewriteMs: 0,
   totalTranscriptionMs: 0,
   resetAt: 0,
 };
@@ -35,7 +34,7 @@ function calculateEstimatedTimeSaved(state) {
   }
 
   const typingMs = (state.totalWords / 40) * 60000;
-  const actualMs = state.totalRecordingMs + state.totalRewriteMs + state.totalTranscriptionMs;
+  const actualMs = state.totalRecordingMs + state.totalTranscriptionMs;
   return Math.max(0, Math.round(typingMs - actualMs));
 }
 
@@ -45,7 +44,7 @@ function calculateEfficiency(state) {
   }
 
   const typingMs = (state.totalWords / 40) * 60000;
-  const actualMs = state.totalRecordingMs + state.totalRewriteMs + state.totalTranscriptionMs;
+  const actualMs = state.totalRecordingMs + state.totalTranscriptionMs;
 
   if (!typingMs || !actualMs) {
     return 0;
@@ -82,7 +81,6 @@ export const useStatsStore = create((set, get) => ({
   averageSpeed: () => calculateAverageSpeed(get()),
   estimatedTimeSaved: () => calculateEstimatedTimeSaved(get()),
   efficiency: () => calculateEfficiency(get()),
-  addSession: async () => undefined,
   resetStats: async () => {
     await invoke("reset_usage_stats");
     await get().reload();

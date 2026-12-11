@@ -1,13 +1,32 @@
+// Chi trascrive. ElevenLabs Scribe lavora in tempo reale, mentre si parla; Groq
+// Whisper riceve tutto al rilascio ed era l'unico motore fino alla 0.1.13.
+export const ENGINES = [
+  { id: "elevenlabs" },
+  { id: "groq" },
+];
+
+// Stessa regola di resolve_engine in src-tauri/src/config.rs, e deve restare la
+// stessa: la finestra mostra il motore che il lato nativo usera davvero. Chi non
+// ha mai scelto e ha solo una chiave Groq resta su Groq; appena c'e una chiave
+// ElevenLabs si passa al tempo reale.
+export function resolveEngine({ engine, elevenLabsApiKey, apiKey }) {
+  if (engine === "elevenlabs" || engine === "groq") {
+    return engine;
+  }
+
+  if ((elevenLabsApiKey ?? "").trim()) {
+    return "elevenlabs";
+  }
+
+  return (apiKey ?? "").trim() ? "groq" : "elevenlabs";
+}
+
 export const WHISPER_MODELS = [
   { id: "whisper-large-v3-turbo" },
   { id: "whisper-large-v3" },
 ];
 
-export const REWRITE_MODELS = [
-  { id: "llama-3.3-70b-versatile" },
-  { id: "llama-3.1-8b-instant" },
-  { id: "mixtral-8x7b-32768" },
-];
+
 
 export const TRANSCRIPTION_LANGUAGES = [
   { code: "it" },
@@ -24,75 +43,18 @@ export const UI_LANGUAGES = [
   { code: "en" },
 ];
 
-export const REWRITE_PROMPT_PLACEHOLDER = "[[text]]";
-
-const LEGACY_DEFAULT_REWRITE_PROMPTS = {
-  en: "Correct spelling, punctuation, and grammar in the following audio transcription. Preserve the original meaning. Reply ONLY with the corrected text, nothing else.",
-  it: "Correggi ortografia, punteggiatura e grammatica del seguente testo trascritto da audio. Mantieni il significato originale. Rispondi SOLO con il testo corretto, nient'altro.",
-};
-
-export const DEFAULT_SETTINGS_SECTIONS = {
-  live: true,
-  api: true,
-  interface: true,
-  audio: true,
-  rewrite: true,
-  shortcut: true,
-  analytics: false,
-  history: false,
-  metrics: false,
-};
-
-export function getDefaultRewritePrompt(uiLanguage = "it") {
-  if (uiLanguage === "en") {
-    return [
-      "Rewrite only the content wrapped in the XML tag below.",
-      "Preserve the original meaning unless this template explicitly asks for translation or style changes.",
-      "Return only the final rewritten text, with no explanations, no bullet points, and no XML tags.",
-      "",
-      "Correct spelling, punctuation, and grammar:",
-      "<rewrite_input>",
-      REWRITE_PROMPT_PLACEHOLDER,
-      "</rewrite_input>",
-    ].join("\n");
-  }
-
-  return [
-    "Riscrivi solo il contenuto racchiuso nel tag XML qui sotto.",
-    "Mantieni il significato originale, a meno che questo template non chieda esplicitamente traduzione o cambi di stile.",
-    "Rispondi solo con il testo finale riscritto, senza spiegazioni, senza elenco puntato e senza tag XML.",
-    "",
-    "Correggi ortografia, punteggiatura e grammatica:",
-    "<rewrite_input>",
-    REWRITE_PROMPT_PLACEHOLDER,
-    "</rewrite_input>",
-  ].join("\n");
-}
-
-export function migrateRewritePromptTemplate(prompt, uiLanguage = "it") {
-  if (typeof prompt !== "string" || !prompt.trim()) {
-    return getDefaultRewritePrompt(uiLanguage);
-  }
-
-  const normalizedPrompt = prompt.trim();
-
-  if (Object.values(LEGACY_DEFAULT_REWRITE_PROMPTS).includes(normalizedPrompt)) {
-    return getDefaultRewritePrompt(uiLanguage);
-  }
-
-  return prompt;
-}
-
 export const DEFAULTS = {
+  // Vuoto significa "mai scelto": decide resolveEngine dalle chiavi presenti.
+  engine: "",
+  elevenLabsApiKey: "",
+  // Nomi propri e termini tecnici che il modello deve riconoscere, uno per riga.
+  keyterms: "",
+  // Toglie "ehm" e simili. Non riscrive: le parole dette restano quelle.
+  cleanFillers: true,
+  // Mostra nella pill le ultime parole riconosciute mentre si parla.
+  liveText: true,
   apiKey: "",
   whisperModel: "whisper-large-v3-turbo",
-  rewriteModel: "llama-3.3-70b-versatile",
   language: "it",
   uiLanguage: "it",
-  audioInputDeviceId: "",
-  rewriteEnabled: true,
-  rewritePrompt: getDefaultRewritePrompt("it"),
-  startShortcut: "Ctrl+Shift+R",
-  stopShortcut: "Ctrl+Shift+R",
-  settingsSections: DEFAULT_SETTINGS_SECTIONS,
 };

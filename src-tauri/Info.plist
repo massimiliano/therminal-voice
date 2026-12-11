@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Senza questa chiave macOS termina il processo al primo accesso al microfono. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Therminal Voice usa il microfono per registrare quello che detti e trasformarlo in testo.</string>
+
+	<!-- Un'app di dettatura si usa mentre si lavora in un'altra applicazione: sta
+	     nella barra dei menu, non nel Dock, e non deve mai rubare il primo piano.
+	     Senza questa chiave l'icona nel Dock resta li a occupare spazio per una
+	     finestra che l'utente apre due volte in tutto. -->
+	<key>LSUIElement</key>
+	<true/>
+</dict>
+</plist>

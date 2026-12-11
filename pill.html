@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Therminal Voice</title>
+    <style>
+      /* La pill ha il suo documento, non condivide quello della finestra.
+
+         La finestra che la ospita è una tela trasparente di misura fissa, che
+         non cambia mai: tutto il movimento è qui, in CSS. La tela lascia
+         passare i clic, e il lato nativo li accetta solo mentre il puntatore
+         sta sopra la capsula.
+
+         La capsula ha due parti. La testina è sempre la stessa e non si sposta
+         mai: a riposo è una fila di puntini, quando parli i puntini diventano
+         la tua voce. Il nastro è tutto il resto (tempo, parole, messaggi) e si
+         srotola accanto alla testina, dal lato dove c'è spazio sullo schermo. */
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+
+      :root {
+        /* Gli stessi due valori della finestra in aspetto scuro, più il rosa. */
+        --inchiostro: 21, 24, 33;
+        --carta: 236, 238, 244;
+        --rosa: #ff7aa6;
+        /* Uscita rapida e arrivo morbido, la stessa curva della finestra. */
+        --uscita: cubic-bezier(0.16, 1, 0.3, 1);
+        --durata: 240ms;
+        /* Il nastro percorre anche trecento punti: con la curva di prima
+           arriverebbe quasi tutto nel primo fotogramma, e uno scatto non è uno
+           srotolarsi. Parte deciso, ma si lascia seguire con l'occhio. */
+        --srotola: cubic-bezier(0.3, 0.9, 0.3, 1);
+        --durata-nastro: 320ms;
+      }
+
+      html, body {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        pointer-events: none;
+        -webkit-user-select: none;
+        user-select: none;
+        cursor: default;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        display: flex;
+        align-items: center;
+        /* Il margine fra il bordo della tela e la capsula. Il lato nativo conta
+           su questo numero per sapere dove sta la testina. */
+        padding: 0 6px;
+        justify-content: flex-start;
+      }
+
+      /* Senza spazio a destra il nastro si srotola a sinistra, e la testina
+         resta attaccata al lato destro della tela. */
+      body[data-dir="rev"] { justify-content: flex-end; }
+
+      .pill {
+        /* L'unico elemento che si afferra. */
+        pointer-events: auto;
+        display: flex;
+        align-items: center;
+        flex: none;
+        height: 18px;
+        padding: 0 8px;
+        border-radius: 999px;
+        border: 1px solid rgba(var(--carta), 0.24);
+        /* A riposo lascia intravedere quello che ha sotto. Il contorno chiaro la
+           tiene leggibile sugli sfondi scuri, il fondo scuro su quelli chiari. */
+        background: rgba(var(--inchiostro), 0.7);
+        color: rgb(var(--carta));
+        transition:
+          height var(--durata) var(--uscita),
+          padding var(--durata) var(--uscita),
+          background-color 180ms ease,
+          border-color 180ms ease;
+      }
+
+      body[data-dir="rev"] .pill { flex-direction: row-reverse; }
+
+      /* Prima del primo stato non si sa ancora da che parte stare. */
+      body:not([data-pronta="1"]) .pill { visibility: hidden; }
+
+      /* Sveglia: quando c'è qualcosa da leggere il fondo si chiude, perché il
+         testo non deve competere con quello che sta sotto. */
+      body[data-phase="recording"] .pill,
+      body[data-phase="working"] .pill,
+      body[data-phase="done"] .pill,
+      body[data-phase="error"] .pill,
+      body[data-phase="note"] .pill,
+      body[data-phase="notReady"] .pill,
+      body[data-pending="failed"] .pill,
+      body[data-pending="cancelled"] .pill,
+      body[data-hover="1"] .pill {
+        background: rgba(var(--inchiostro), 0.95);
+        border-color: rgba(var(--carta), 0.18);
+      }
+
+      body[data-hover="1"] .pill { border-color: rgba(var(--carta), 0.36); }
+
+      /* Alta solo quando c'è da leggere o da guardare la voce. */
+      body[data-phase="recording"] .pill,
+      body[data-phase="error"] .pill,
+      body[data-phase="note"] .pill {
+        height: 28px;
+        /* Lo spazio in più va solo dalla parte del nastro: dalla parte della
+           testina resta quello di riposo, così la testina non si sposta
+           nemmeno di un punto quando la capsula si apre. */
+        padding: 0 12px 0 8px;
+      }
+
+      body[data-dir="rev"][data-phase="recording"] .pill,
+      body[data-dir="rev"][data-phase="error"] .pill,
+      body[data-dir="rev"][data-phase="note"] .pill {
+        padding: 0 8px 0 12px;
+      }
+
+      /* --- La testina ---------------------------------------------------- */
+
+      .testa {
+        position: relative;
+        flex: none;
+        width: 26px;
+        height: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .onda {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        height: 16px;
+        transition: opacity 160ms ease;
+      }
+
+      .barra {
+        flex: none;
+        width: 2px;
+        height: 2px;
+        border-radius: 999px;
+        background: rgba(var(--carta), 0.82);
+        /* Mentre si registra l'altezza la scrive JavaScript a ogni fotogramma, e
+           una transizione si sommerebbe allo smorzamento rendendo la forma
+           d'onda molle. Negli altri stati le barre tornano puntini con calma. */
+        transition: height 220ms var(--uscita), background-color 180ms ease;
+      }
+
+      body[data-phase="recording"] .barra {
+        background: rgb(var(--carta));
+        transition: none;
+      }
+
+      body[data-hover="1"] .barra { background: rgb(var(--carta)); }
+
+      /* In attesa della risposta le barre non misurano più niente: un'onda che
+         scorre dice "sto lavorando" senza fingere di sentire la voce. */
+      body[data-phase="working"] .barra {
+        background: rgb(var(--carta));
+        animation: lavoro 900ms ease-in-out infinite;
+      }
+      body[data-phase="working"] .barra:nth-child(2) { animation-delay: 70ms; }
+      body[data-phase="working"] .barra:nth-child(3) { animation-delay: 140ms; }
+      body[data-phase="working"] .barra:nth-child(4) { animation-delay: 210ms; }
+      body[data-phase="working"] .barra:nth-child(5) { animation-delay: 280ms; }
+      body[data-phase="working"] .barra:nth-child(6) { animation-delay: 350ms; }
+      body[data-phase="working"] .barra:nth-child(7) { animation-delay: 420ms; }
+
+      @keyframes lavoro {
+        0%, 100% { height: 2px; opacity: 0.55; }
+        50%      { height: 9px; opacity: 1; }
+      }
+
+      /* Il pallino: compare solo quando c'è qualcosa da dire. */
+      .punto {
+        position: absolute;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: rgba(var(--carta), 0.85);
+        opacity: 0;
+        transform: scale(0.4);
+        transition: opacity 160ms ease, transform 220ms var(--uscita), background-color 160ms ease;
+      }
+
+      /* La spunta: disegnata, non un carattere. */
+      .spunta {
+        position: absolute;
+        width: 12px;
+        height: 12px;
+        opacity: 0;
+      }
+      .spunta path {
+        fill: none;
+        stroke: rgb(var(--carta));
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-dasharray: 12;
+        stroke-dashoffset: 12;
+      }
+
+      body[data-phase="done"] .onda { opacity: 0; }
+      body[data-phase="done"] .spunta { opacity: 1; }
+      body[data-phase="done"] .spunta path {
+        stroke-dashoffset: 0;
+        transition: stroke-dashoffset 260ms var(--uscita) 40ms;
+      }
+
+      /* Quando parla il pallino, i puntini tacciono. */
+      body[data-phase="notReady"] .onda,
+      body[data-phase="error"] .onda,
+      body[data-phase="note"] .onda,
+      body[data-phase="idle"][data-pending="failed"] .onda { opacity: 0; }
+
+      body[data-phase="notReady"] .punto,
+      body[data-phase="error"] .punto,
+      body[data-phase="note"] .punto,
+      body[data-phase="idle"][data-pending="failed"] .punto {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      /* Il rosa di fine rotolo: qui come nella finestra vuol dire che serve un
+         intervento, e non compare per nessun altro motivo. */
+      body[data-phase="notReady"] .punto,
+      body[data-phase="error"] .punto,
+      body[data-phase="idle"][data-pending="failed"] .punto { background: var(--rosa); }
+
+      /* Non pronta: il respiro lento la distingue da un messaggio. */
+      body[data-phase="notReady"] .punto { animation: respiro 2.4s ease-in-out infinite; }
+
+      @keyframes respiro {
+        0%, 100% { opacity: 0.4; }
+        50%      { opacity: 1; }
+      }
+
+      /* --- Il nastro ----------------------------------------------------- */
+
+      .nastro {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+      }
+
+      /* Ogni pezzo del nastro porta con sé la sua distanza dal precedente, e la
+         perde quando si chiude. Con uno spazio fisso fra gli elementi i pezzi
+         chiusi lasciavano dei vuoti: a riposo la pill era larga il doppio del
+         suo contenuto. */
+      .pezzo {
+        flex: none;
+        max-width: 0;
+        margin-left: 0;
+        opacity: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        transition:
+          max-width var(--durata-nastro) var(--srotola),
+          margin var(--durata) var(--uscita),
+          opacity 160ms ease;
+      }
+
+      .tempo {
+        order: 1;
+        font-family: ui-monospace, "SF Mono", Menlo, monospace;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.01em;
+        color: rgba(var(--carta), 0.62);
+      }
+
+      .parole {
+        order: 2;
+        display: flex;
+        /* Quando il testo non ci sta, quello che esce dal bordo è l'inizio: le
+           parole appena dette restano sempre in vista. */
+        justify-content: flex-end;
+        /* Larga quanto le parole dette finora, fino a un massimo: il nastro si
+           srotola mentre parli. La misura la scrive JavaScript, e durante una
+           dettatura cresce soltanto. */
+        width: var(--parole, 0px);
+        font-size: 12px;
+        font-weight: 450;
+        letter-spacing: -0.005em;
+        color: rgba(var(--carta), 0.88);
+      }
+
+      /* Finché è corto il testo sta accanto al tempo, non in fondo al nastro. */
+      .parole > span { flex: none; margin-right: auto; }
+
+      .messaggio {
+        order: 3;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: -0.005em;
+        text-overflow: ellipsis;
+        color: rgba(var(--carta), 0.96);
+      }
+
+      /* I tasti da premere, con quello che fanno. Non si accorcia mai: se manca
+         lo spazio è il motivo dell'errore a stringersi, non il rimedio. */
+      .rimedio {
+        order: 4;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 12px;
+        font-weight: 500;
+        color: rgba(var(--carta), 0.78);
+      }
+
+      /* Scritti come li scrive macOS nei menu, nel carattere di sistema: è lì
+         che chi usa il Mac ha imparato a leggerli. */
+      .tasti {
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1;
+        letter-spacing: 0.09em;
+        padding: 2.5px 3px 2.5px 5px;
+        border-radius: 4px;
+        border: 1px solid rgba(var(--carta), 0.3);
+        color: rgba(var(--carta), 0.94);
+      }
+
+      /* A riposo la capsula è bassa: i tasti restano, senza cornice. */
+      body[data-phase="idle"] .tasti {
+        padding: 0;
+        border-color: transparent;
+        color: rgba(var(--carta), 0.8);
+      }
+
+      /* Chi è aperto, e quanto. */
+      body[data-phase="recording"] .tempo { max-width: 40px; margin-left: 9px; opacity: 1; }
+      body[data-phase="recording"][data-parole="1"] .parole { max-width: var(--parole, 0px); margin-left: 10px; opacity: 1; }
+
+      body[data-phase="error"] .messaggio,
+      body[data-phase="note"] .messaggio { max-width: 292px; margin-left: 7px; opacity: 1; }
+
+      body[data-rimedio="1"] .rimedio { max-width: 110px; margin-left: 10px; opacity: 1; }
+      /* A riposo, con una dettatura ancora da recuperare, restano solo i tasti. */
+      body[data-phase="idle"]:not([data-pending=""]) .rimedio { max-width: 40px; margin-left: 5px; opacity: 1; }
+      body[data-phase="idle"] .azione { display: none; }
+
+      /* Nastro a sinistra della testina: stessi pezzi, distanze dall'altro lato,
+         e il tempo resta accanto alla testina. */
+      body[data-dir="rev"] .pezzo { margin-left: 0; margin-right: 0; }
+      body[data-dir="rev"] .tempo { order: 2; }
+      body[data-dir="rev"] .parole { order: 1; }
+      body[data-dir="rev"] .parole > span { margin-right: 0; }
+      body[data-dir="rev"][data-phase="recording"] .tempo { margin-right: 9px; }
+      body[data-dir="rev"][data-phase="recording"][data-parole="1"] .parole { margin-right: 10px; }
+      body[data-dir="rev"][data-phase="error"] .messaggio,
+      body[data-dir="rev"][data-phase="note"] .messaggio { margin-right: 7px; }
+      body[data-dir="rev"][data-rimedio="1"] .rimedio { margin-right: 7px; }
+      body[data-dir="rev"][data-phase="idle"]:not([data-pending=""]) .rimedio { margin-right: 5px; }
+      /* Il messaggio si legge da sinistra: motivo, poi rimedio, poi la testina. */
+      body[data-dir="rev"][data-rimedio="1"] .messaggio { margin-right: 0; }
+      body[data-dir="rev"][data-rimedio="1"] .rimedio { margin-left: 10px; }
+
+      /* I figli non devono rubare il trascinamento all'elemento che lo gestisce. */
+      .pill * { pointer-events: none; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .pill, .barra, .punto, .pezzo, .spunta path { transition: none !important; }
+        body[data-phase="working"] .barra { animation: none; height: 6px; }
+        body[data-phase="notReady"] .punto { animation: none; opacity: 1; }
+      }
+    </style>
+  </head>
+  <body data-phase="idle" data-dir="fwd" data-pending="" data-rimedio="0" data-parole="0" data-hover="0">
+    <div class="pill" id="pill" role="status" aria-label="Therminal Voice" data-tauri-drag-region>
+      <span class="testa" aria-hidden="true">
+        <span class="onda" id="onda">
+          <i class="barra"></i><i class="barra"></i><i class="barra"></i><i class="barra"></i>
+          <i class="barra"></i><i class="barra"></i><i class="barra"></i>
+        </span>
+        <span class="punto"></span>
+        <svg class="spunta" viewBox="0 0 12 12"><path d="M2.4 6.5 4.9 8.9 9.6 3.5" /></svg>
+      </span>
+      <span class="nastro" aria-hidden="true">
+        <span class="pezzo tempo" id="tempo">0:00</span>
+        <span class="pezzo parole" id="parole"><span id="parole-testo"></span></span>
+        <span class="pezzo messaggio" id="messaggio"></span>
+        <span class="pezzo rimedio"><span class="tasti">⌃⌘V</span><span class="azione" id="azione"></span></span>
+      </span>
+    </div>
+    <script type="module" src="/src/pill.js"></script>
+  </body>
+</html>

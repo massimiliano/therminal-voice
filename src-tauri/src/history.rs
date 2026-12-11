@@ -222,6 +222,70 @@ pub fn list_history_entries() -> Result<Vec<HistoryEntry>, String> {
         .map_err(|error| error.to_string())
 }
 
+/// I testi piu recenti, per cercarci i nomi che l'utente usa davvero.
+///
+/// Tutto resta sul computer: i testi vengono letti, contati e dimenticati.
+pub fn recent_texts(limit: usize) -> Vec<String> {
+    let Ok(connection) = open_connection() else {
+        return Vec::new();
+    };
+
+    let Ok(mut statement) = connection
+        .prepare("SELECT text FROM history_entries ORDER BY created_at DESC LIMIT ?1")
+    else {
+        return Vec::new();
+    };
+
+    statement
+        .query_map(params![limit as i64], |row| row.get::<_, String>(0))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+/// L'ultima dettatura riuscita, se esiste.
+///
+/// Serve al ripescaggio: capita di dettare con il cursore nel posto sbagliato, e
+/// il testo finisce da qualche parte che non era quella voluta. Senza un modo di
+/// riaverlo l'unica strada e aprire le impostazioni e cercarlo a mano, che e
+/// molta strada per rimediare a mezzo secondo di disattenzione.
+pub fn last_text() -> Option<String> {
+    let connection = open_connection().ok()?;
+
+    connection
+        .query_row(
+            "SELECT text FROM history_entries ORDER BY created_at DESC LIMIT 1",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .filter(|testo| !testo.trim().is_empty())
+}
+
+/// Registra una dettatura riuscita dal lato nativo.
+///
+/// Il percorso della dettatura non passa piu dalla webview, quindi non puo
+/// nemmeno passare dal comando che la webview usava per scrivere la cronologia.
+/// Un errore qui non deve costare la dettatura: il testo e gia stato inserito,
+/// e perderne la traccia e molto meno grave che far vedere un errore.
+pub fn record(app: &AppHandle, text: &str, recording_ms: u64, transcription_ms: u64) {
+    let word_count = text.split_whitespace().count() as i64;
+
+    let result = save_history_entry(
+        app.clone(),
+        SaveHistoryEntryPayload {
+            text: text.to_string(),
+            word_count,
+            recording_ms: recording_ms as i64,
+            rewrite_ms: 0,
+            transcription_ms: transcription_ms as i64,
+        },
+    );
+
+    if let Err(error) = result {
+        crate::logger::log_debug(format!("cronologia non salvata: {error}"));
+    }
+}
+
 #[tauri::command]
 pub fn save_history_entry(
     app: AppHandle,

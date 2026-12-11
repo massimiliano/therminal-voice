@@ -13,3 +13,20 @@ Thumbs.db
 coverage/
 .claude/
 .codex/
+
+# Build artifacts macOS
+src-tauri/target/
+
+# Banco di prova: binari compilati e audio generato sul posto
+tools/bersaglio
+tools/tasti
+tools/winck
+tools/ripesca
+tools/*.aiff
+
+# Impeccable: stato locale e catture di revisione, non servono a chi clona
+.impeccable/hook.cache.json
+.impeccable/questions/
+.impeccable/review/
+tools/leggi
+tools/sotto

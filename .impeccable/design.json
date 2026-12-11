@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-29T12:44:35+01:00",
+  "title": "Design System: Therminal Voice",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "primary",
+        "displayName": "Inchiostro termico",
+        "canonical": "#1b1f2c",
+        "tonalRamp": [
+          "#1b1f2c",
+          "#474d61",
+          "#5f657a",
+          "#81879b",
+          "#bfc4d0"
+        ]
+      },
+      "attention": {
+        "role": "secondary",
+        "displayName": "Rosa di fine rotolo",
+        "canonical": "#b3134f",
+        "tonalRamp": [
+          "#7c0c36",
+          "#b3134f",
+          "#ff7aa6",
+          "#fbe4ec"
+        ]
+      },
+      "highlighter": {
+        "role": "tertiary",
+        "displayName": "Evidenziatore",
+        "canonical": "#ffe264",
+        "tonalRamp": [
+          "#ffd94a",
+          "#ffe264"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Carta fredda",
+        "canonical": "#f5f6f8",
+        "tonalRamp": [
+          "#ffffff",
+          "#f5f6f8",
+          "#e8eaef",
+          "#1e2230",
+          "#151821",
+          "#0f1219"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Titolo della vista",
+        "purpose": "Il nome della vista, uno per schermata."
+      },
+      "group": {
+        "displayName": "Titolo di gruppo",
+        "purpose": "Apre un gruppo di righe."
+      },
+      "body": {
+        "displayName": "Testo",
+        "purpose": "Etichette, spiegazioni, testo dettato."
+      },
+      "figure": {
+        "displayName": "Cifra",
+        "purpose": "Ore, durate, conteggi: tutto cio che si misura."
+      },
+      "print-label": {
+        "displayName": "Etichetta stampata",
+        "purpose": "La data che apre un giorno e la parola Totale."
+      },
+      "pill-figure": {
+        "displayName": "Cifra della pill",
+        "purpose": "Il tempo trascorso, nella pill."
+      },
+      "pill-text": {
+        "displayName": "Testo della pill",
+        "purpose": "Le parole riconosciute e i messaggi, nella pill."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Uscita rapida e arrivo morbido, per l'unico movimento e per l'interruttore."
+      },
+      {
+        "name": "print",
+        "value": "420ms clip-path inset(0 0 100% 0) -> inset(0) con translateY(-0.5rem) -> 0",
+        "purpose": "Una dettatura appena arrivata si stampa in cima al rotolo."
+      },
+      {
+        "name": "state",
+        "value": "120ms ease",
+        "purpose": "Passaggio del puntatore e cambio di stato dei controlli."
+      },
+      {
+        "name": "srotola",
+        "value": "320ms cubic-bezier(0.3, 0.9, 0.3, 1) su max-width",
+        "purpose": "Il nastro della pill che si apre e si allunga con le parole."
+      },
+      {
+        "name": "voce",
+        "value": "sette barre, ognuna la voce di 46 ms prima della vicina verso il centro",
+        "purpose": "La forma d'onda della pill mentre si parla."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "finestra minima",
+        "value": "980px"
+      },
+      {
+        "name": "finestra predefinita",
+        "value": "1120px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Pulsante principale",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "La fascia in negativo: una per vista, al massimo.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Apri Motore</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;min-height:1.875rem;padding:0 .75rem;border:1px solid #81879b;border-radius:4px;background:#fff;color:#1b1f2c;font:550 .8125rem -apple-system,system-ui,sans-serif}.ds-btn:hover{border-color:#1b1f2c;background:#e8eaef}.ds-btn-primary{border-color:#1b1f2c;background:#1b1f2c;color:#f5f6f8}.ds-btn:focus-visible{outline:2px solid #1b1f2c;outline-offset:2px}"
+    },
+    {
+      "name": "Voce di navigazione",
+      "kind": "nav",
+      "refersTo": "nav-item-current",
+      "description": "Sulla colonna d'inchiostro; la voce scelta e una fascia color carta.",
+      "html": "<nav class=\"ds-rail\"><button class=\"ds-nav\" aria-current=\"page\">Cronologia</button><button class=\"ds-nav\">Parole</button></nav>",
+      "css": ".ds-rail{display:flex;flex-direction:column;gap:1px;width:13rem;padding:.625rem;background:#1b1f2c}.ds-nav{height:1.875rem;padding:0 .5rem;border:0;border-radius:3px;background:transparent;color:#a9aec0;text-align:left;font:.8125rem -apple-system,system-ui,sans-serif}.ds-nav[aria-current=page]{background:#f5f6f8;color:#1b1f2c;font-weight:600}"
+    },
+    {
+      "name": "Riga del rotolo",
+      "kind": "custom",
+      "refersTo": "figure",
+      "description": "Una dettatura: ora, durata e parole a sinistra del filo, il testo a destra.",
+      "html": "<div class=\"ds-entry\"><div><b class=\"ds-time\">21:07</b><span class=\"ds-meta\">33 s · 96 parole</span></div><p>Apri il file di configurazione e controlla che la chiave sia quella giusta.</p></div>",
+      "css": ".ds-entry{display:grid;grid-template-columns:13.75rem 1fr;column-gap:1.25rem;padding:.625rem 0;color:#1b1f2c;font:.8125rem/1.5 -apple-system,system-ui,sans-serif}.ds-entry p{margin:0}.ds-time,.ds-meta{font-family:ui-monospace,'SF Mono',Menlo,monospace;font-variant-numeric:tabular-nums}.ds-time{font-weight:600}.ds-meta{display:block;font-size:.75rem;color:#474d61}"
+    },
+    {
+      "name": "Riga dei totali",
+      "kind": "custom",
+      "refersTo": "print-label",
+      "description": "Etichetta, puntini di guida, cifre: come in fondo a uno scontrino.",
+      "html": "<div class=\"ds-total\"><span class=\"ds-total-label\">Totale</span><span class=\"ds-leader\"></span><span><b>3.564</b> dettature</span></div>",
+      "css": ".ds-total{display:flex;align-items:baseline;gap:.75rem;padding:.625rem 0;border-top:1px dashed #bfc4d0;color:#1b1f2c;font:.75rem ui-monospace,'SF Mono',Menlo,monospace}.ds-total-label{font-weight:600;text-transform:uppercase;letter-spacing:.04em}.ds-leader{flex:1;border-bottom:1px dotted #5f657a;transform:translateY(-.25em)}"
+    },
+    {
+      "name": "Fascia di attenzione",
+      "kind": "custom",
+      "refersTo": "attention-band",
+      "description": "Solo quando l'app non puo dettare: cosa manca, cosa comporta, dove si sistema.",
+      "html": "<div class=\"ds-attn\"><p><strong>L'app non puo dettare.</strong> Manca la chiave API di ElevenLabs.</p></div>",
+      "css": ".ds-attn{padding:.625rem 2rem;background:#fbe4ec;color:#7c0c36;font:.8125rem -apple-system,system-ui,sans-serif}.ds-attn p{margin:0}"
+    },
+    {
+      "name": "Pill",
+      "kind": "custom",
+      "refersTo": "pill-capsule-open",
+      "description": "La testina resta ferma, il nastro si srotola accanto: tempo, parole, messaggi.",
+      "html": "<div class=\"ds-pill\"><span class=\"ds-pill-onda\"><i style=\"height:4px\"></i><i style=\"height:8px\"></i><i style=\"height:12px\"></i><i style=\"height:15px\"></i><i style=\"height:11px\"></i><i style=\"height:7px\"></i><i style=\"height:4px\"></i></span><span class=\"ds-pill-tempo\">0:07</span><span class=\"ds-pill-parole\">…che il rilascio è andato bene</span></div>",
+      "css": ".ds-pill{display:inline-flex;align-items:center;height:28px;padding:0 12px 0 8px;border-radius:999px;border:1px solid rgba(236,238,244,.18);background:#151821;color:#eceef4;font:500 12px -apple-system,system-ui,sans-serif}.ds-pill-onda{display:flex;align-items:center;gap:2px;width:26px;height:16px}.ds-pill-onda i{width:2px;border-radius:999px;background:#eceef4}.ds-pill-tempo{margin-left:9px;font:11px ui-monospace,'SF Mono',Menlo,monospace;font-variant-numeric:tabular-nums;color:rgba(236,238,244,.62)}.ds-pill-parole{margin-left:10px;color:rgba(236,238,244,.88)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "La copia stampata",
+    "overview": "La finestra di Therminal Voice e la copia stampata di quello che hai detto, non una centrale di controllo. Il mondo e la stampa termica: carta fredda e inchiostro blu nero, cifre a larghezza fissa, filetti tratteggiati, puntini di guida, una riga di totali. Del mondo si prendono solo colori, carattere delle cifre, densita e una mossa riconoscibile; navigazione e controlli restano quelli di un'app per Mac.",
+    "keyCharacteristics": [
+      "Due valori soli per la superficie, carta e inchiostro, che si invertono in aspetto scuro",
+      "Un colore riservato a una cosa sola, il rosa di fine rotolo",
+      "Ogni cifra in mono a larghezza fissa",
+      "Un filo di allineamento comune a tutte le viste",
+      "Nessuna ombra, nessuna sfumatura, nessun effetto vetro"
+    ],
+    "rules": [
+      {
+        "name": "La regola del rosa",
+        "body": "Il rosa vuol dire che serve un intervento e non compare altrove.",
+        "section": "colors"
+      },
+      {
+        "name": "La regola della forma",
+        "body": "Uno stato si legge dalla forma della stampa prima che dal colore, e accanto a un colore c'e sempre una parola.",
+        "section": "colors"
+      },
+      {
+        "name": "La regola dell'inchiostro che sbiadisce",
+        "body": "Le dettature piu vecchie di una settimana stampano piu chiare, mai sotto 7 a 1.",
+        "section": "colors"
+      },
+      {
+        "name": "La regola delle cifre",
+        "body": "Tutto cio che si misura e in mono a larghezza fissa; il mono non serve a sembrare tecnici.",
+        "section": "typography"
+      },
+      {
+        "name": "La regola del titolo nudo",
+        "body": "Sopra un titolo non c'e niente.",
+        "section": "typography"
+      },
+      {
+        "name": "La regola del foglio",
+        "body": "Niente ombre, sfumature o sfocature: l'unico stacco e la fascia in negativo.",
+        "section": "elevation"
+      },
+      {
+        "name": "La regola della testina",
+        "body": "Nella pill la testina non si sposta mai: tutto quello che compare le si srotola accanto.",
+        "section": "elevation"
+      },
+      {
+        "name": "La regola dei clic",
+        "body": "La pill non ruba un clic a quello che ha sotto: lo riceve solo se il puntatore le si è fermato sopra.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Usa il mono per ogni cifra",
+      "Appoggia etichette e valori al filo a 13.75rem",
+      "Scrivi accanto a ogni stato la parola che lo dice",
+      "Separa con un filetto tratteggiato, borda con un contorno continuo",
+      "Usa i puntini di guida fra un'etichetta e un valore lontani",
+      "Tieni ferma la testina della pill e fai crescere solo il nastro"
+    ],
+    "donts": [
+      "Non usare il rosa per decorare o per un'azione",
+      "Niente ombre, sfumature o effetti vetro",
+      "Niente parolina maiuscola sopra un titolo",
+      "Niente numeri in schede affiancate",
+      "Non imitare la carta: niente trama, bordi strappati o caratteri da stampante",
+      "Non mostrare un controllo che non ha effetto",
+      "Non dare alla pill un colore oltre inchiostro, carta e rosa",
+      "Non cambiare misura alla finestra della pill: il movimento sta nella pagina"
+    ]
+  }
+}

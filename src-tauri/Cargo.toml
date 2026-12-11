@@ -1,7 +1,7 @@
 [package]
 name = "therminal-voice"
-version = "0.1.13"
-description = "Hold to record, transcribe with Groq, optionally rewrite, and paste."
+version = "0.5.0"
+description = "Hold to dictate: streamed to ElevenLabs Scribe while you speak, pasted where the cursor is."
 authors = ["Therminal Voice"]
 edition = "2021"
 
@@ -13,20 +13,55 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-arboard = "3"
+
 once_cell = "1"
-rdev = "0.5"
+
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-global-shortcut = "2"
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+# La trascrizione e la riscrittura girano nel processo nativo: dentro una webview
+# nascosta macOS non garantisce puntualita, e il percorso critico della dettatura
+# non puo dipendere da un componente che il sistema considera non urgente.
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
+
 tauri-plugin-http = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-store = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+# La dettatura in tempo reale viaggia su un WebSocket verso ElevenLabs Scribe:
+# l'audio parte mentre si parla, cosi al rilascio del tasto il testo e gia quasi
+# pronto. Il TLS resta rustls con il provider ring dichiarato a mano, lo stesso
+# di reqwest: lasciarlo scegliere da solo va in panico appena una dipendenza ne
+# porta dentro un secondo.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+base64 = "0.22"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-autostart = "2.5.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Cattura audio nativa: WKWebView su macOS nega getUserMedia senza nemmeno chiedere,
+# e una finestra nascosta viene comunque rallentata dal sistema. Registrare in Rust
+# toglie entrambi i problemi e apre la strada allo streaming durante la dettatura.
+cpal = "0.15"
+hound = "3"
+# Event tap e permessi di sistema: rdev su macOS non regge dentro Tauri, il suo
+# listener vuole la run loop del main thread che Tauri occupa gia.
+core-foundation = "0.10"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-core-foundation = { version = "0.3", features = ["CFMachPort", "CFRunLoop"] }
+objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventTypes"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSResponder", "NSView", "NSPasteboard", "NSPasteboardItem", "NSColor", "NSWorkspace", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", features = ["NSString"] }
+# La pill deve stare sopra tutto senza mai prendere il fuoco. Una NSWindow non puo
+# essere non attivante: quel comportamento appartiene a NSPanel con
+# nonactivatingPanel, ed e la ragione per cui regolare a mano livello e
+# collectionBehavior su una finestra normale non ha mai funzionato del tutto.
+tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
